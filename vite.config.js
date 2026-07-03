@@ -1,10 +1,10 @@
 import { defineConfig, loadEnv } from 'vite';
 import { spawn as originalSpawn } from 'child_process';
 import path from 'path';
-import fsModule from 'fs';
+import fs from 'fs';
 import https from 'https';
 
-// --- Diagnostic Process Event Listeners ---
+// --- Production Process Event Listeners ---
 process.on('uncaughtException', (err) => {
   console.error('[FATAL PROCESS ERROR] uncaughtException:', err.stack || err);
 });
@@ -13,104 +13,39 @@ process.on('unhandledRejection', (reason, promise) => {
   console.error('[FATAL PROCESS ERROR] unhandledRejection at:', promise, 'reason:', reason);
 });
 
-// --- Diagnostic File System Wrapper ---
-const fs = { ...fsModule };
-const fsMethodsToLog = [
-  'existsSync',
-  'mkdirSync',
-  'writeFileSync',
-  'readFileSync',
-  'unlinkSync',
-  'unlink',
-  'statSync',
-  'createReadStream',
-  'createWriteStream'
-];
-for (const method of fsMethodsToLog) {
-  if (typeof fsModule[method] === 'function') {
-    fs[method] = function (...args) {
-      console.log(`[FS LOG] Calling fs.${method} with args:`, args.map(a => typeof a === 'string' ? a : (a && a.path) || typeof a));
-      try {
-        const result = fsModule[method].apply(fsModule, args);
-        return result;
-      } catch (err) {
-        console.error(`[FS LOG ERROR] fs.${method} failed:`, err.stack || err.message);
-        throw err;
-      }
-    };
-  }
-}
-
-// --- Diagnostic spawn() Wrapper ---
+// --- Production spawn() Wrapper ---
 function spawn(command, args, options) {
   const isYtdlp = command.includes('yt-dlp');
   const isFfmpeg = command.includes('ffmpeg');
   
   if (isYtdlp) {
-    console.log(`[YT-DLP INVOCATION] Starting yt-dlp: ${command} ${args.join(' ')}`);
+    console.log(`[YT-DLP INVOCATION] ${command} ${args.join(' ')}`);
   } else if (isFfmpeg) {
-    console.log(`[FFMPEG INVOCATION] Starting ffmpeg: ${command} ${args.join(' ')}`);
+    console.log(`[FFMPEG INVOCATION] ${command} ${args.join(' ')}`);
   } else {
-    console.log(`[SPAWN INVOCATION] Starting command: ${command} ${args.join(' ')}`);
+    console.log(`[SPAWN INVOCATION] ${command} ${args.join(' ')}`);
   }
 
   const child = originalSpawn(command, args, options);
 
   child.on('error', (err) => {
-    if (isYtdlp) {
-      console.error(`[YT-DLP SPAWN ERROR] Failed to start/run yt-dlp:`, err.stack || err.message);
-    } else if (isFfmpeg) {
-      console.error(`[FFMPEG SPAWN ERROR] Failed to start/run ffmpeg:`, err.stack || err.message);
-    } else {
-      console.error(`[SPAWN ERROR] Failed to start/run command ${command}:`, err.stack || err.message);
-    }
+    console.error(`[SPAWN ERROR] Failed to start/run process:`, err.stack || err.message);
   });
-
-  let stdoutBuf = '';
-  let stderrBuf = '';
-
-  if (child.stdout) {
-    child.stdout.on('data', (data) => {
-      const str = data.toString();
-      stdoutBuf += str;
-      if (isYtdlp) {
-        console.log(`[YT-DLP STDOUT] ${str.trim()}`);
-      } else if (isFfmpeg) {
-        console.log(`[FFMPEG STDOUT] ${str.trim()}`);
-      } else {
-        console.log(`[SPAWN STDOUT] ${str.trim()}`);
-      }
-    });
-  }
-
-  if (child.stderr) {
-    child.stderr.on('data', (data) => {
-      const str = data.toString();
-      stderrBuf += str;
-      if (isYtdlp) {
-        console.warn(`[YT-DLP STDERR] ${str.trim()}`);
-      } else if (isFfmpeg) {
-        console.warn(`[FFMPEG STDERR] ${str.trim()}`);
-      } else {
-        console.warn(`[SPAWN STDERR] ${str.trim()}`);
-      }
-    });
-  }
 
   child.on('close', (code) => {
     if (isYtdlp) {
-      console.log(`[YT-DLP EXIT] yt-dlp exited with code ${code}`);
+      console.log(`[YT-DLP EXIT] exited with code ${code}`);
     } else if (isFfmpeg) {
-      console.log(`[FFMPEG EXIT] ffmpeg exited with code ${code}`);
+      console.log(`[FFMPEG EXIT] exited with code ${code}`);
     } else {
-      console.log(`[SPAWN EXIT] Command exited with code ${code}`);
+      console.log(`[SPAWN EXIT] exited with code ${code}`);
     }
   });
 
   return child;
 }
 
-// --- Diagnostic Route Wrapper ---
+// --- Production Route Wrapper ---
 function wrapApiHandler(name, handler) {
   return async (req, res, next) => {
     const start = Date.now();
@@ -478,32 +413,76 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
     }
 
     console.log(`[ClapClip Dev Server] Trimming video via FFmpeg: ${start}s to ${end}s`);
-    const ffmpegArgs = [
+
+    // Strategy 1: Attempt Stream Copy (-c copy)
+    let ffmpegArgs = [
       '-y',
       '-ss', String(start),
       '-to', String(end),
       '-i', sourcePath,
-      '-c:v', 'libx264',
-      '-c:a', 'aac',
+      '-c', 'copy',
       outputPath
     ];
 
-    currentProcess = spawn(ffmpegPath, ffmpegArgs);
+    console.log(`[FFMPEG INVOCATION] Attempting stream copy: ${ffmpegPath} ${ffmpegArgs.join(' ')}`);
 
     let ffmpegErrors = '';
-    currentProcess.stderr.on('data', (data) => {
-      ffmpegErrors += data.toString();
-    });
+    
+    const runFfmpeg = (args) => {
+      return new Promise((resolve, reject) => {
+        const proc = spawn(ffmpegPath, args);
+        ffmpegErrors = '';
 
-    await new Promise((resolve, reject) => {
-      currentProcess.on('close', (code) => {
-        if (code !== 0) {
-          reject(new Error(`ffmpeg trim failed: ${ffmpegErrors}`));
-        } else {
-          resolve();
+        if (proc.stderr) {
+          proc.stderr.on('data', (data) => {
+            ffmpegErrors += data.toString();
+          });
         }
+
+        proc.on('exit', (code, signal) => {
+          console.log(`[FFMPEG PROCESS EXIT] Code: ${code}, Signal: ${signal}`);
+        });
+
+        proc.on('close', (code, signal) => {
+          console.log(`[FFMPEG PROCESS CLOSE] Code: ${code}, Signal: ${signal}`);
+          if (code === 0) {
+            resolve();
+          } else {
+            reject(new Error(`Exit Code: ${code}, Signal: ${signal}`));
+          }
+        });
       });
-    });
+    };
+
+    try {
+      await runFfmpeg(ffmpegArgs);
+      console.log(`[ClapClip Dev Server] FFmpeg stream copy succeeded.`);
+    } catch (copyErr) {
+      console.warn(`[ClapClip Dev Server] FFmpeg stream copy failed or was killed. Error: ${copyErr.message}. Fallback to transcoding...`);
+      // Clean up failed output if exists
+      try {
+        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+      } catch (_) {}
+
+      // Strategy 2: Fallback to highly optimized transcoding
+      ffmpegArgs = [
+        '-y',
+        '-ss', String(start),
+        '-to', String(end),
+        '-i', sourcePath,
+        '-c:v', 'libx264',
+        '-preset', 'ultrafast',
+        '-threads', '1',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-movflags', '+faststart',
+        outputPath
+      ];
+
+      console.log(`[FFMPEG INVOCATION] Running optimized transcode: ${ffmpegPath} ${ffmpegArgs.join(' ')}`);
+      await runFfmpeg(ffmpegArgs);
+      console.log(`[ClapClip Dev Server] FFmpeg optimized transcode succeeded.`);
+    }
 
     if (!fs.existsSync(outputPath)) {
       throw new Error('ffmpeg complete but output file not found on server');
