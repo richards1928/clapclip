@@ -393,15 +393,45 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
 
     currentProcess = spawn(ytdlpPath, ytdlpArgs);
 
+    let stdoutLog = '';
     let stderrLog = '';
-    currentProcess.stderr.on('data', (data) => {
-      stderrLog += data.toString();
-    });
+
+    if (currentProcess.stdout) {
+      currentProcess.stdout.on('data', (data) => {
+        stdoutLog += data.toString();
+      });
+    }
+
+    if (currentProcess.stderr) {
+      currentProcess.stderr.on('data', (data) => {
+        stderrLog += data.toString();
+      });
+    }
+
+    let processExitCode = null;
+    let processSignal = null;
 
     await new Promise((resolve, reject) => {
-      currentProcess.on('close', (code) => {
-        if (code !== 0) {
-          reject(new Error(`yt-dlp failed: ${stderrLog}`));
+      currentProcess.on('exit', (code, signal) => {
+        processExitCode = code;
+        processSignal = signal;
+      });
+
+      currentProcess.on('close', (code, signal) => {
+        if (processExitCode === null) processExitCode = code;
+        if (processSignal === null) processSignal = signal;
+
+        if (processExitCode !== 0) {
+          console.error(`[YT-DLP FAILURE] command: ${ytdlpPath} ${ytdlpArgs.join(' ')}`);
+          console.error(`[YT-DLP FAILURE] format: bv*+ba/b`);
+          console.error(`[YT-DLP FAILURE] exit code: ${processExitCode}, signal: ${processSignal}`);
+          console.error(`[YT-DLP FAILURE] stdout: ${stdoutLog}`);
+          
+          console.error('----- YTDLP STDERR BEGIN -----');
+          console.error(stderrLog);
+          console.error('----- YTDLP STDERR END -----');
+
+          reject(new Error(`yt-dlp failed: ${stderrLog.trim()}`));
         } else {
           resolve();
         }
