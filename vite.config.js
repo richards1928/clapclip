@@ -249,14 +249,52 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
   };
   req.on('close', handleDisconnect);
 
+  const cookiePath = process.env.YTDLP_COOKIES;
+  const useCookies = cookiePath && fs.existsSync(cookiePath);
+
+  console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - process.env.YTDLP_COOKIES: ${process.env.YTDLP_COOKIES}`);
+  console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - cookie file exists: ${!!useCookies}`);
+  if (useCookies) {
+    try {
+      const execStat = fs.statSync(cookiePath);
+      console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - cookie file size: ${execStat.size} bytes`);
+    } catch (e) {
+      console.error(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - Failed to get cookie file size:`, e.message);
+    }
+  }
+
   try {
     const ytdlpArgs = [
       '--ffmpeg-location', ffmpegPath,
       '--js-runtimes', 'node',
-      '-f', '18',
+      '-f', 'bv*+ba/b',
+      '--merge-output-format', 'mp4',
       `https://www.youtube.com/watch?v=${videoId}`,
       '-o', sourcePath
     ];
+    if (useCookies) {
+      ytdlpArgs.push('--cookies', cookiePath);
+    }
+
+    console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - Executable: ${ytdlpPath}`);
+    console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - Cookie file: ${cookiePath}`);
+    console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - Extractor arguments: none (default)`);
+    console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - COMPLETE command: ${ytdlpPath} ${ytdlpArgs.join(' ')}`);
+
+    // Fetch and log user agent before executing
+    (async () => {
+      try {
+        const uaProcess = spawn(ytdlpPath, ['--dump-user-agent']);
+        let uaData = '';
+        uaProcess.stdout.on('data', (d) => uaData += d.toString());
+        uaProcess.on('close', () => {
+          console.log(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - User agent: ${uaData.trim()}`);
+        });
+      } catch (err) {
+        console.error(`[ClapClip Dev Server] BEFORE YTDLP EXECUTION - Failed to dump user agent:`, err.message);
+      }
+    })();
+
     console.log(`[ClapClip Dev Server] Downloading source video for clipping: v=${videoId}, range=${start}-${end}`);
 
     currentProcess = spawn(ytdlpPath, ytdlpArgs);
@@ -434,6 +472,82 @@ export default defineConfig(({ mode }) => {
           if (!env.ENCRYPTION_KEY) {
             console.error('\n[ClapClip Dev Server] FATAL ERROR: ENCRYPTION_KEY is missing in your environment configuration (.env).\n');
             process.exit(1);
+          }
+
+          // Handle YTDLP_COOKIES_CONTENT environment variable
+          const cookiesContent = env.YTDLP_COOKIES_CONTENT || process.env.YTDLP_COOKIES_CONTENT;
+          console.log(`[ClapClip Dev Server] YTDLP_COOKIES_CONTENT exists: ${!!cookiesContent}`);
+          if (cookiesContent) {
+            console.log(`[ClapClip Dev Server] YTDLP_COOKIES_CONTENT character count: ${cookiesContent.length}`);
+            const cookieFilePath = '/app/cookies.txt';
+            try {
+              const parentDir = path.dirname(cookieFilePath);
+              if (!fs.existsSync(parentDir)) {
+                fs.mkdirSync(parentDir, { recursive: true });
+              }
+              fs.writeFileSync(cookieFilePath, cookiesContent, 'utf8');
+              console.log(`[ClapClip Dev Server] Wrote YTDLP_COOKIES_CONTENT to ${cookieFilePath}`);
+              process.env.YTDLP_COOKIES = cookieFilePath;
+            } catch (err) {
+              console.error(`[ClapClip Dev Server] Failed to write YTDLP_COOKIES_CONTENT to ${cookieFilePath}:`, err.message);
+            }
+          }
+
+          // Log cookie file stats
+          const finalCookiePath = process.env.YTDLP_COOKIES || '/app/cookies.txt';
+          const fileExists = fs.existsSync(finalCookiePath);
+          console.log(`[ClapClip Dev Server] Cookie file exists: ${fileExists}`);
+          if (fileExists) {
+            try {
+              const stat = fs.statSync(finalCookiePath);
+              console.log(`[ClapClip Dev Server] Cookie file size: ${stat.size} bytes`);
+              const fileContent = fs.readFileSync(finalCookiePath, 'utf8');
+              const firstLine = fileContent.split('\n')[0].trim();
+              console.log(`[ClapClip Dev Server] First line equals "# Netscape HTTP Cookie File": ${firstLine === '# Netscape HTTP Cookie File'}`);
+            } catch (e) {
+              console.error(`[ClapClip Dev Server] Failed to read cookie file stats:`, e.message);
+            }
+
+            // Run verification command
+            (async () => {
+              try {
+                const ytdlpPath = await ensureYtdlpBinary();
+                const verifyArgs = [
+                  '--cookies', finalCookiePath,
+                  '--print', 'id',
+                  'https://www.youtube.com/watch?v=34Na4j8AVgA'
+                ];
+
+                console.log(`[ClapClip Dev Server] STARTUP DIAGNOSTIC - Executable: ${ytdlpPath}`);
+                console.log(`[ClapClip Dev Server] STARTUP DIAGNOSTIC - Cookie file: ${finalCookiePath}`);
+                console.log(`[ClapClip Dev Server] STARTUP DIAGNOSTIC - Extractor arguments: none (default)`);
+                console.log(`[ClapClip Dev Server] STARTUP DIAGNOSTIC - COMPLETE command: ${ytdlpPath} ${verifyArgs.join(' ')}`);
+
+                // Fetch and log user agent
+                const uaProcess = spawn(ytdlpPath, ['--dump-user-agent']);
+                let uaData = '';
+                uaProcess.stdout.on('data', (d) => uaData += d.toString());
+                uaProcess.on('close', () => {
+                  console.log(`[ClapClip Dev Server] STARTUP DIAGNOSTIC - User agent: ${uaData.trim()}`);
+                });
+
+                console.log(`[ClapClip Dev Server] Running yt-dlp cookie verification test...`);
+                const verifyProcess = spawn(ytdlpPath, verifyArgs);
+
+                let stdoutData = '';
+                let stderrData = '';
+                verifyProcess.stdout.on('data', (d) => stdoutData += d.toString());
+                verifyProcess.stderr.on('data', (d) => stderrData += d.toString());
+
+                verifyProcess.on('close', (code) => {
+                  console.log(`[ClapClip Dev Server] Cookie verification test exited with code: ${code}`);
+                  console.log(`[ClapClip Dev Server] Cookie verification stdout:\n${stdoutData}`);
+                  console.log(`[ClapClip Dev Server] Cookie verification stderr:\n${stderrData}`);
+                });
+              } catch (err) {
+                console.error(`[ClapClip Dev Server] Cookie verification test failed to start:`, err.message);
+              }
+            })();
           }
 
           // Initialize DB tables on startup

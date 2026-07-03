@@ -36,7 +36,7 @@ USER node
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node --from=builder /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist ./dist
-COPY --chown=node:node . .
+COPY --chown=node:node cookies.txt /app/cookies.txt
 
 # Download platform-specific yt-dlp binary during build (ensures no runtime fetch is needed)
 RUN curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /app/bin/yt-dlp && \
