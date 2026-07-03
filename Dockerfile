@@ -36,6 +36,9 @@ USER node
 COPY --chown=node:node package*.json ./
 COPY --chown=node:node --from=builder /app/node_modules ./node_modules
 COPY --chown=node:node --from=builder /app/dist ./dist
+COPY --chown=node:node --from=builder /app/vite.config.js ./vite.config.js
+COPY --chown=node:node --from=builder /app/index.html ./index.html
+COPY --chown=node:node --from=builder /app/src ./src
 COPY --chown=node:node cookies.txt /app/cookies.txt
 
 # Download platform-specific yt-dlp binary during build (ensures no runtime fetch is needed)
