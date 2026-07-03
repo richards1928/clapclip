@@ -1,8 +1,167 @@
 import { defineConfig, loadEnv } from 'vite';
-import { spawn } from 'child_process';
+import { spawn as originalSpawn } from 'child_process';
 import path from 'path';
-import fs from 'fs';
+import fsModule from 'fs';
 import https from 'https';
+
+// --- Diagnostic Process Event Listeners ---
+process.on('uncaughtException', (err) => {
+  console.error('[FATAL PROCESS ERROR] uncaughtException:', err.stack || err);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[FATAL PROCESS ERROR] unhandledRejection at:', promise, 'reason:', reason);
+});
+
+// --- Diagnostic File System Wrapper ---
+const fs = { ...fsModule };
+const fsMethodsToLog = [
+  'existsSync',
+  'mkdirSync',
+  'writeFileSync',
+  'readFileSync',
+  'unlinkSync',
+  'unlink',
+  'statSync',
+  'createReadStream',
+  'createWriteStream'
+];
+for (const method of fsMethodsToLog) {
+  if (typeof fsModule[method] === 'function') {
+    fs[method] = function (...args) {
+      console.log(`[FS LOG] Calling fs.${method} with args:`, args.map(a => typeof a === 'string' ? a : (a && a.path) || typeof a));
+      try {
+        const result = fsModule[method].apply(fsModule, args);
+        return result;
+      } catch (err) {
+        console.error(`[FS LOG ERROR] fs.${method} failed:`, err.stack || err.message);
+        throw err;
+      }
+    };
+  }
+}
+
+// --- Diagnostic spawn() Wrapper ---
+function spawn(command, args, options) {
+  const isYtdlp = command.includes('yt-dlp');
+  const isFfmpeg = command.includes('ffmpeg');
+  
+  if (isYtdlp) {
+    console.log(`[YT-DLP INVOCATION] Starting yt-dlp: ${command} ${args.join(' ')}`);
+  } else if (isFfmpeg) {
+    console.log(`[FFMPEG INVOCATION] Starting ffmpeg: ${command} ${args.join(' ')}`);
+  } else {
+    console.log(`[SPAWN INVOCATION] Starting command: ${command} ${args.join(' ')}`);
+  }
+
+  const child = originalSpawn(command, args, options);
+
+  child.on('error', (err) => {
+    if (isYtdlp) {
+      console.error(`[YT-DLP SPAWN ERROR] Failed to start/run yt-dlp:`, err.stack || err.message);
+    } else if (isFfmpeg) {
+      console.error(`[FFMPEG SPAWN ERROR] Failed to start/run ffmpeg:`, err.stack || err.message);
+    } else {
+      console.error(`[SPAWN ERROR] Failed to start/run command ${command}:`, err.stack || err.message);
+    }
+  });
+
+  let stdoutBuf = '';
+  let stderrBuf = '';
+
+  if (child.stdout) {
+    child.stdout.on('data', (data) => {
+      const str = data.toString();
+      stdoutBuf += str;
+      if (isYtdlp) {
+        console.log(`[YT-DLP STDOUT] ${str.trim()}`);
+      } else if (isFfmpeg) {
+        console.log(`[FFMPEG STDOUT] ${str.trim()}`);
+      } else {
+        console.log(`[SPAWN STDOUT] ${str.trim()}`);
+      }
+    });
+  }
+
+  if (child.stderr) {
+    child.stderr.on('data', (data) => {
+      const str = data.toString();
+      stderrBuf += str;
+      if (isYtdlp) {
+        console.warn(`[YT-DLP STDERR] ${str.trim()}`);
+      } else if (isFfmpeg) {
+        console.warn(`[FFMPEG STDERR] ${str.trim()}`);
+      } else {
+        console.warn(`[SPAWN STDERR] ${str.trim()}`);
+      }
+    });
+  }
+
+  child.on('close', (code) => {
+    if (isYtdlp) {
+      console.log(`[YT-DLP EXIT] yt-dlp exited with code ${code}`);
+    } else if (isFfmpeg) {
+      console.log(`[FFMPEG EXIT] ffmpeg exited with code ${code}`);
+    } else {
+      console.log(`[SPAWN EXIT] Command exited with code ${code}`);
+    }
+  });
+
+  return child;
+}
+
+// --- Diagnostic Route Wrapper ---
+function wrapApiHandler(name, handler) {
+  return async (req, res, next) => {
+    const start = Date.now();
+    const requestId = Math.random().toString(36).slice(2, 10);
+    console.log(`[API START] [${requestId}] ${req.method} ${req.url} - Handler: ${name}`);
+
+    const cleanup = () => {
+      const duration = Date.now() - start;
+      console.log(`[API END] [${requestId}] ${req.method} ${req.url} - Status: ${res.statusCode} - Duration: ${duration}ms`);
+    };
+
+    res.on('finish', cleanup);
+    res.on('close', cleanup);
+
+    try {
+      await handler(req, res, next);
+    } catch (err) {
+      const duration = Date.now() - start;
+      console.error(`[API EXCEPTION] [${requestId}] ${req.method} ${req.url} failed after ${duration}ms:`, err.stack || err);
+      
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ 
+          error: 'Internal server error', 
+          details: err.message,
+          stack: err.stack 
+        }));
+      }
+    }
+  };
+}
+
+function wrapAsyncCallback(res, callback) {
+  return async (...args) => {
+    try {
+      await callback(...args);
+    } catch (err) {
+      console.error('[ASYNC CALLBACK ERROR]:', err.stack || err);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ 
+          error: 'Internal server error', 
+          details: err.message,
+          stack: err.stack 
+        }));
+      }
+    }
+  };
+}
 import { fileURLToPath } from 'url';
 import ffmpegPath from 'ffmpeg-static';
 import crypto from 'crypto';
@@ -526,7 +685,9 @@ export default defineConfig(({ mode }) => {
                 // Fetch and log user agent
                 const uaProcess = spawn(ytdlpPath, ['--dump-user-agent']);
                 let uaData = '';
-                uaProcess.stdout.on('data', (d) => uaData += d.toString());
+                if (uaProcess.stdout) {
+                  uaProcess.stdout.on('data', (d) => uaData += d.toString());
+                }
                 uaProcess.on('close', () => {
                   console.log(`[ClapClip Dev Server] STARTUP DIAGNOSTIC - User agent: ${uaData.trim()}`);
                 });
@@ -536,8 +697,12 @@ export default defineConfig(({ mode }) => {
 
                 let stdoutData = '';
                 let stderrData = '';
-                verifyProcess.stdout.on('data', (d) => stdoutData += d.toString());
-                verifyProcess.stderr.on('data', (d) => stderrData += d.toString());
+                if (verifyProcess.stdout) {
+                  verifyProcess.stdout.on('data', (d) => stdoutData += d.toString());
+                }
+                if (verifyProcess.stderr) {
+                  verifyProcess.stderr.on('data', (d) => stderrData += d.toString());
+                }
 
                 verifyProcess.on('close', (code) => {
                   console.log(`[ClapClip Dev Server] Cookie verification test exited with code: ${code}`);
@@ -556,7 +721,7 @@ export default defineConfig(({ mode }) => {
             .catch(err => console.error('[ClapClip Dev Server] SQLite database initialization failed:', err));
 
           // Security Middleware 0: Global Security Headers
-          server.middlewares.use((req, res, next) => {
+          server.middlewares.use(wrapApiHandler('security-headers', (req, res, next) => {
             res.setHeader('X-Frame-Options', 'DENY');
             res.setHeader('X-Content-Type-Options', 'nosniff');
             res.setHeader('Referrer-Policy', 'no-referrer');
@@ -579,10 +744,10 @@ export default defineConfig(({ mode }) => {
               res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
             }
             next();
-          });
+          }));
 
           // Security Middleware 1: Set Session Cookie on index load
-          server.middlewares.use((req, res, next) => {
+          server.middlewares.use(wrapApiHandler('session-cookie', (req, res, next) => {
             const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
             if (url.pathname === '/' || url.pathname === '/index.html') {
               const cookies = parseCookies(req.headers.cookie);
@@ -592,18 +757,18 @@ export default defineConfig(({ mode }) => {
               }
             }
             next();
-          });
+          }));
 
           // Security Middleware 2: Rate Limiting
-          server.middlewares.use((req, res, next) => {
+          server.middlewares.use(wrapApiHandler('rate-limiter', (req, res, next) => {
             if (req.url.startsWith('/api/')) {
               return rateLimiter(req, res, next);
             }
             next();
-          });
+          }));
 
           // Security Middleware 3: RequireAuth on private routes
-          server.middlewares.use((req, res, next) => {
+          server.middlewares.use(wrapApiHandler('auth-guard', (req, res, next) => {
             const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
             const privateRoutes = [
               '/api/channels',
@@ -617,10 +782,10 @@ export default defineConfig(({ mode }) => {
               return requireAuth(req, res, next, env);
             }
             next();
-          });
+          }));
 
           // GET /api/health: Health check endpoint
-          server.middlewares.use('/api/health', (req, res, next) => {
+          server.middlewares.use('/api/health', wrapApiHandler('api-health', (req, res, next) => {
             if (req.method === 'GET' && (req.url === '/' || req.url === '' || req.url.startsWith('/?'))) {
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json');
@@ -628,10 +793,10 @@ export default defineConfig(({ mode }) => {
               return;
             }
             next();
-          });
+          }));
 
           // 0. GET /api/config: Return environment credentials configuration status
-          server.middlewares.use('/api/config', (req, res, next) => {
+          server.middlewares.use('/api/config', wrapApiHandler('api-config', (req, res, next) => {
             if (req.method === 'GET' && (req.url === '/' || req.url === '' || req.url.startsWith('/?'))) {
               const hasEnv = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
               res.statusCode = 200;
@@ -640,10 +805,10 @@ export default defineConfig(({ mode }) => {
               return;
             }
             next();
-          });
+          }));
 
           // 1. GET /api/auth: Initiate Google OAuth consent page redirect
-          server.middlewares.use('/api/auth', (req, res, next) => {
+          server.middlewares.use('/api/auth', wrapApiHandler('api-auth', (req, res, next) => {
             const urlParams = new URL(req.url, `http://${req.headers.host}`).searchParams;
             const clientId = urlParams.get('clientId') || env.GOOGLE_CLIENT_ID;
             const clientSecret = urlParams.get('clientSecret') || env.GOOGLE_CLIENT_SECRET;
@@ -676,10 +841,10 @@ export default defineConfig(({ mode }) => {
 
             res.writeHead(302, { Location: authUrl });
             res.end();
-          });
+          }));
 
           // 2. GET /api/callback: Handle Google OAuth Redirect Callback
-          server.middlewares.use('/api/callback', async (req, res, next) => {
+          server.middlewares.use('/api/callback', wrapApiHandler('api-callback', async (req, res, next) => {
             const urlParams = new URL(req.url, `http://${req.headers.host}`).searchParams;
             const code = urlParams.get('code');
             const stateBase64 = urlParams.get('state');
@@ -691,225 +856,188 @@ export default defineConfig(({ mode }) => {
               return;
             }
 
+            // Retrieve client credentials from state
+            let clientId = '';
+            let clientSecret = '';
             try {
-              // Retrieve client credentials from state
-              let clientId = '';
-              let clientSecret = '';
-              try {
-                const parsedState = JSON.parse(Buffer.from(stateBase64, 'base64').toString('utf-8'));
-                clientId = parsedState.clientId;
-                clientSecret = parsedState.clientSecret;
-              } catch (e) {
-                // Ignore parse errors if we are falling back to server-side credentials
-              }
-
-              // Fallback to server env credentials if not provided in state
-              if (!clientId || !clientSecret) {
-                clientId = env.GOOGLE_CLIENT_ID;
-                clientSecret = env.GOOGLE_CLIENT_SECRET;
-              }
-
-              if (!clientId || !clientSecret) {
-                throw new Error('Google OAuth credentials not found (missing client ID or client secret)');
-              }
-
-              const redirectUri = `https://clapclip-production.up.railway.app/api/callback`;
-
-              // Exchange authorization code for token
-              const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-                body: new URLSearchParams({
-                  code,
-                  client_id: clientId,
-                  client_secret: clientSecret,
-                  redirect_uri: redirectUri,
-                  grant_type: 'authorization_code'
-                })
-              });
-
-              if (!tokenRes.ok) {
-                const errText = await tokenRes.text();
-                throw new Error(`Token exchange failed: ${errText}`);
-              }
-
-              const tokenData = await tokenRes.json();
-
-              // Fetch authenticated user channel info
-              const channelRes = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
-                headers: { 'Authorization': `Bearer ${tokenData.access_token}` }
-              });
-
-              if (!channelRes.ok) {
-                throw new Error('Failed to fetch channel details');
-              }
-
-              const channelData = await channelRes.json();
-              const channelItem = channelData.items && channelData.items[0];
-              const channelName = channelItem ? channelItem.snippet.title : 'YouTube Channel';
-              const channelAvatar = channelItem ? channelItem.snippet.thumbnails.default.url : '';
-              const channelId = channelItem ? channelItem.id : '';
-
-              // Save credentials to SQLite
-              await db.saveChannel({
-                channelId,
-                channelName,
-                channelAvatar,
-                clientId,
-                clientSecret,
-                accessToken: tokenData.access_token,
-                refreshToken: tokenData.refresh_token,
-                expiresAt: Date.now() + (tokenData.expires_in * 1000)
-              });
-
-              logAuditEvent('login_success', { channelId, channelName });
-              logAuditEvent('channel_connected', { channelId, channelName });
-
-              // Only return safe public channel info to the client
-              const publicPayload = {
-                channelId,
-                channelName,
-                channelAvatar,
-                status: 'connected'
-              };
-
-              // Return script to send credentials to the parent window and close popup
-              res.writeHead(200, { 'Content-Type': 'text/html' });
-              res.end(`
-                <!DOCTYPE html>
-                <html>
-                <head><title>Authentication Complete</title></head>
-                <body style="font-family: sans-serif; background: #060913; color: white; text-align: center; padding-top: 50px;">
-                  <h2>Authentication Successful!</h2>
-                  <p>Transferring credentials back to ClapClip app...</p>
-                  <script>
-                    if (window.opener) {
-                      window.opener.postMessage({ type: 'YOUTUBE_AUTH_SUCCESS', data: ${JSON.stringify(publicPayload)} }, window.location.origin);
-                      window.close();
-                    } else {
-                      document.body.innerHTML = '<h2>Done! You can close this window now.</h2>';
-                    }
-                  </script>
-                </body>
-                </html>
-              `);
-
-            } catch (err) {
-              console.error('[ClapClip OAuth Callback Error]:', err);
-              logAuditEvent('login_failure', { error: err.message });
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'text/html');
-              res.end(`<h3>Internal Server Error</h3><p>${err.message}</p>`);
+              const parsedState = JSON.parse(Buffer.from(stateBase64, 'base64').toString('utf-8'));
+              clientId = parsedState.clientId;
+              clientSecret = parsedState.clientSecret;
+            } catch (e) {
+              // Ignore parse errors if we are falling back to server-side credentials
             }
-          });
+
+            // Fallback to server env credentials if not provided in state
+            if (!clientId || !clientSecret) {
+              clientId = env.GOOGLE_CLIENT_ID;
+              clientSecret = env.GOOGLE_CLIENT_SECRET;
+            }
+
+            if (!clientId || !clientSecret) {
+              throw new Error('Google OAuth credentials not found (missing client ID or client secret)');
+            }
+
+            const redirectUri = `https://clapclip-production.up.railway.app/api/callback`;
+
+            // Exchange authorization code for token
+            const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({
+                code,
+                client_id: clientId,
+                client_secret: clientSecret,
+                redirect_uri: redirectUri,
+                grant_type: 'authorization_code'
+              })
+            });
+
+            if (!tokenRes.ok) {
+              const errText = await tokenRes.text();
+              throw new Error(`Token exchange failed: ${errText}`);
+            }
+
+            const tokenData = await tokenRes.json();
+
+            // Fetch authenticated user channel info
+            const channelRes = await fetch('https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true', {
+              headers: { 'Authorization': `Bearer ${tokenData.access_token}` }
+            });
+
+            if (!channelRes.ok) {
+              throw new Error('Failed to fetch channel details');
+            }
+
+            const channelData = await channelRes.json();
+            const channelItem = channelData.items && channelData.items[0];
+            const channelName = channelItem ? channelItem.snippet.title : 'YouTube Channel';
+            const channelAvatar = channelItem ? channelItem.snippet.thumbnails.default.url : '';
+            const channelId = channelItem ? channelItem.id : '';
+
+            // Save credentials to SQLite
+            await db.saveChannel({
+              channelId,
+              channelName,
+              channelAvatar,
+              clientId,
+              clientSecret,
+              accessToken: tokenData.access_token,
+              refreshToken: tokenData.refresh_token,
+              expiresAt: Date.now() + (tokenData.expires_in * 1000)
+            });
+
+            logAuditEvent('login_success', { channelId, channelName });
+            logAuditEvent('channel_connected', { channelId, channelName });
+
+            // Only return safe public channel info to the client
+            const publicPayload = {
+              channelId,
+              channelName,
+              channelAvatar,
+              status: 'connected'
+            };
+
+            // Return script to send credentials to the parent window and close popup
+            res.writeHead(200, { 'Content-Type': 'text/html' });
+            res.end(`
+              <!DOCTYPE html>
+              <html>
+              <head><title>Authentication Complete</title></head>
+              <body style="font-family: sans-serif; background: #060913; color: white; text-align: center; padding-top: 50px;">
+                <h2>Authentication Successful!</h2>
+                <p>Transferring credentials back to ClapClip app...</p>
+                <script>
+                  if (window.opener) {
+                    window.opener.postMessage({ type: 'YOUTUBE_AUTH_SUCCESS', data: ${JSON.stringify(publicPayload)} }, window.location.origin);
+                    window.close();
+                  } else {
+                    document.body.innerHTML = '<h2>Done! You can close this window now.</h2>';
+                  }
+                </script>
+              </body>
+              </html>
+            `);
+          }));
 
           // 3. GET/DELETE /api/channels: Channel retrieval/deletion APIs
-          server.middlewares.use('/api/channels', async (req, res, next) => {
+          server.middlewares.use('/api/channels', wrapApiHandler('api-channels', async (req, res, next) => {
             if (req.method === 'GET' && (req.url === '/' || req.url === '' || req.url.startsWith('/?'))) {
-              try {
-                const channels = await db.getChannels();
-                res.statusCode = 200;
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(channels));
-              } catch (err) {
-                console.error('[ClapClip Channels GET Error]:', err);
-                res.statusCode = 500;
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify({ error: err.message }));
-              }
+              const channels = await db.getChannels();
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify(channels));
               return;
             }
 
             if (req.method === 'POST' && (req.url === '/delete' || req.url.startsWith('/delete?'))) {
               let body = '';
               req.on('data', chunk => { body += chunk; });
-              req.on('end', async () => {
-                try {
-                  const { channelId } = JSON.parse(body);
-                  if (!channelId) {
-                    res.statusCode = 400;
-                    res.setHeader('Content-Type', 'application/json');
-                    res.end(JSON.stringify({ error: 'Missing channelId' }));
-                    return;
-                  }
-                  await db.deleteChannel(channelId);
-                  res.statusCode = 200;
+              req.on('end', wrapAsyncCallback(res, async () => {
+                const { channelId } = JSON.parse(body);
+                if (!channelId) {
+                  res.statusCode = 400;
                   res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify({ success: true }));
-                } catch (err) {
-                  console.error('[ClapClip Channel DELETE Error]:', err);
-                  res.statusCode = 500;
-                  res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify({ error: err.message }));
+                  res.end(JSON.stringify({ error: 'Missing channelId' }));
+                  return;
                 }
-              });
+                await db.deleteChannel(channelId);
+                res.statusCode = 200;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify({ success: true }));
+              }));
               return;
             }
             next();
-          });
+          }));
 
           // 4. POST /api/playlists: Fetch user playlists cached, or force sync
-          server.middlewares.use('/api/playlists', async (req, res, next) => {
+          server.middlewares.use('/api/playlists', wrapApiHandler('api-playlists', async (req, res, next) => {
             if (req.method === 'POST') {
               let body = '';
               req.on('data', chunk => { body += chunk; });
-              req.on('end', async () => {
-                try {
-                  const { channelId } = JSON.parse(body);
-                  if (!channelId) {
-                    res.statusCode = 400;
-                    res.setHeader('Content-Type', 'application/json');
-                    res.end(JSON.stringify({ error: 'Missing channelId' }));
-                    return;
-                  }
-
-                  if (req.url === '/sync' || req.url.startsWith('/sync?')) {
-                    const playlists = await syncChannelPlaylists(channelId);
-                    res.statusCode = 200;
-                    res.setHeader('Content-Type', 'application/json');
-                    res.end(JSON.stringify({ playlists }));
-                  } else {
-                    let playlists = await db.getCachedPlaylists(channelId);
-                    if (playlists.length === 0) {
-                      playlists = await syncChannelPlaylists(channelId);
-                    }
-                    res.statusCode = 200;
-                    res.setHeader('Content-Type', 'application/json');
-                    res.end(JSON.stringify({ playlists }));
-                  }
-                } catch (err) {
-                  console.error('[ClapClip Playlists Error]:', err);
-                  res.statusCode = 500;
+              req.on('end', wrapAsyncCallback(res, async () => {
+                const { channelId } = JSON.parse(body);
+                if (!channelId) {
+                  res.statusCode = 400;
                   res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify({ error: err.message }));
+                  res.end(JSON.stringify({ error: 'Missing channelId' }));
+                  return;
                 }
-              });
+
+                if (req.url === '/sync' || req.url.startsWith('/sync?')) {
+                  const playlists = await syncChannelPlaylists(channelId);
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify({ playlists }));
+                } else {
+                  let playlists = await db.getCachedPlaylists(channelId);
+                  if (playlists.length === 0) {
+                    playlists = await syncChannelPlaylists(channelId);
+                  }
+                  res.statusCode = 200;
+                  res.setHeader('Content-Type', 'application/json');
+                  res.end(JSON.stringify({ playlists }));
+                }
+              }));
               return;
             }
             next();
-          });
+          }));
 
           // 5. GET /api/uploads: Fetch upload log history metrics
-          server.middlewares.use('/api/uploads', async (req, res, next) => {
+          server.middlewares.use('/api/uploads', wrapApiHandler('api-uploads', async (req, res, next) => {
             if (req.method === 'GET' && (req.url === '/' || req.url === '' || req.url.startsWith('/?'))) {
-              try {
-                const logs = await db.getUploadLogs();
-                res.statusCode = 200;
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify(logs));
-              } catch (err) {
-                console.error('[ClapClip Upload Logs Error]:', err);
-                res.statusCode = 500;
-                res.setHeader('Content-Type', 'application/json');
-                res.end(JSON.stringify({ error: err.message }));
-              }
+              const logs = await db.getUploadLogs();
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify(logs));
               return;
             }
             next();
-          });
+          }));
 
           // 6. POST /api/upload-youtube: Download clip, upload to YouTube and assign to playlist
-          server.middlewares.use('/api/upload-youtube', async (req, res) => {
+          server.middlewares.use('/api/upload-youtube', wrapApiHandler('api-upload-youtube', async (req, res) => {
             if (req.method !== 'POST') {
               res.statusCode = 405;
               res.end('Method Not Allowed');
@@ -925,7 +1053,7 @@ export default defineConfig(({ mode }) => {
 
             let body = '';
             req.on('data', chunk => { body += chunk; });
-            req.on('end', async () => {
+            req.on('end', wrapAsyncCallback(res, async () => {
               const runJob = async () => {
                 let outputPath = null;
                 let logId = null;
@@ -1096,11 +1224,11 @@ export default defineConfig(({ mode }) => {
 
               uploadQueue.push(runJob);
               processUploadQueue();
-            });
-          });
+            }));
+          }));
 
           // 7. GET /api/download: Stream local file download
-          server.middlewares.use('/api/download', async (req, res) => {
+          server.middlewares.use('/api/download', wrapApiHandler('api-download', async (req, res) => {
             const urlParams = new URL(req.url, `http://${req.headers.host}`).searchParams;
             const videoId = urlParams.get('v');
             const start = parseFloat(urlParams.get('start') || '0');
@@ -1130,45 +1258,37 @@ export default defineConfig(({ mode }) => {
 
             const safeTitle = title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
 
-            try {
-              console.log(`[ClapClip Dev Server] Starting download and clip: v=${videoId}, start=${start}s, end=${end}s`);
-              
-              const { outputPath } = await clipYoutubeVideo(videoId, start, end, title, req);
+            console.log(`[ClapClip Dev Server] Starting download and clip: v=${videoId}, start=${start}s, end=${end}s`);
+            
+            const { outputPath } = await clipYoutubeVideo(videoId, start, end, title, req);
 
-              res.statusCode = 200;
-              res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp4"`);
-              res.setHeader('Content-Type', 'video/mp4');
+            res.statusCode = 200;
+            res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp4"`);
+            res.setHeader('Content-Type', 'video/mp4');
 
-              const fileStream = fs.createReadStream(outputPath);
-              
-              let cleanedUp = false;
-              const cleanup = () => {
-                if (cleanedUp) return;
-                cleanedUp = true;
-                fs.unlink(outputPath, (err) => {
-                  if (err && err.code !== 'ENOENT') {
-                    console.error('[ClapClip Dev Server] Error deleting clip temp file:', err);
-                  }
-                });
-              };
-
-              fileStream.on('error', (err) => {
-                console.error('[ClapClip Dev Server] File stream error:', err);
-                cleanup();
+            const fileStream = fs.createReadStream(outputPath);
+            
+            let cleanedUp = false;
+            const cleanup = () => {
+              if (cleanedUp) return;
+              cleanedUp = true;
+              fs.unlink(outputPath, (err) => {
+                if (err && err.code !== 'ENOENT') {
+                  console.error('[ClapClip Dev Server] Error deleting clip temp file:', err);
+                }
               });
+            };
 
-              res.on('finish', cleanup);
-              res.on('close', cleanup);
+            fileStream.on('error', (err) => {
+              console.error('[ClapClip Dev Server] File stream error:', err);
+              cleanup();
+            });
 
-              fileStream.pipe(res);
+            res.on('finish', cleanup);
+            res.on('close', cleanup);
 
-            } catch (error) {
-              console.error('[ClapClip Dev Server] Internal error:', error);
-              res.statusCode = 500;
-              res.setHeader('Content-Type', 'application/json');
-              res.end(JSON.stringify({ error: 'Internal server error', details: error.message }));
-            }
-          });
+            fileStream.pipe(res);
+          }));
         }
       }
     ]

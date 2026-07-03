@@ -78,10 +78,14 @@ export function runQuery(sql, params = []) {
     try {
       const database = await openDb();
       database.run(sql, params, function (err) {
-        if (err) return reject(err);
+        if (err) {
+          console.error('[ClapClip SQLite runQuery Failure]', { sql, params, error: err.stack || err.message });
+          return reject(err);
+        }
         resolve(this); // returns 'lastID' and 'changes' properties
       });
     } catch (e) {
+      console.error('[ClapClip SQLite runQuery Exception]', { sql, params, error: e.stack || e.message });
       reject(e);
     }
   });
@@ -95,10 +99,14 @@ export function allQuery(sql, params = []) {
     try {
       const database = await openDb();
       database.all(sql, params, (err, rows) => {
-        if (err) return reject(err);
+        if (err) {
+          console.error('[ClapClip SQLite allQuery Failure]', { sql, params, error: err.stack || err.message });
+          return reject(err);
+        }
         resolve(rows);
       });
     } catch (e) {
+      console.error('[ClapClip SQLite allQuery Exception]', { sql, params, error: e.stack || e.message });
       reject(e);
     }
   });
@@ -112,10 +120,14 @@ export function getQuery(sql, params = []) {
     try {
       const database = await openDb();
       database.get(sql, params, (err, row) => {
-        if (err) return reject(err);
+        if (err) {
+          console.error('[ClapClip SQLite getQuery Failure]', { sql, params, error: err.stack || err.message });
+          return reject(err);
+        }
         resolve(row);
       });
     } catch (e) {
+      console.error('[ClapClip SQLite getQuery Exception]', { sql, params, error: e.stack || e.message });
       reject(e);
     }
   });
