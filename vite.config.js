@@ -227,6 +227,123 @@ async function ensureYtdlpBinary() {
   return binPath;
 }
 
+// Download a YouTube video with yt-dlp and trim it with FFmpeg
+async function clipYoutubeVideo(videoId, start, end, title, req) {
+  const ytdlpPath = await ensureYtdlpBinary();
+  const tempDir = path.join(__dirname, 'temp');
+  if (!fs.existsSync(tempDir)) {
+    fs.mkdirSync(tempDir, { recursive: true });
+  }
+
+  const safeTitle = title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+  const timestamp = Date.now();
+  const sourcePath = path.join(tempDir, `source_${safeTitle}_${timestamp}.mp4`);
+  const outputPath = path.join(tempDir, `clip_${safeTitle}_${timestamp}.mp4`);
+
+  let currentProcess = null;
+  const handleDisconnect = () => {
+    if (currentProcess && !currentProcess.killed) {
+      console.log('[ClapClip Dev Server] Request closed, killing active clipping process.');
+      currentProcess.kill();
+    }
+  };
+  req.on('close', handleDisconnect);
+
+  try {
+    const ytdlpArgs = [
+      '--ffmpeg-location', ffmpegPath,
+      '--js-runtimes', 'node',
+      '-f', '18',
+      `https://www.youtube.com/watch?v=${videoId}`,
+      '-o', sourcePath
+    ];
+    console.log(`[ClapClip Dev Server] Downloading source video for clipping: v=${videoId}, range=${start}-${end}`);
+
+    currentProcess = spawn(ytdlpPath, ytdlpArgs);
+
+    let stderrLog = '';
+    currentProcess.stderr.on('data', (data) => {
+      stderrLog += data.toString();
+    });
+
+    await new Promise((resolve, reject) => {
+      currentProcess.on('close', (code) => {
+        if (code !== 0) {
+          reject(new Error(`yt-dlp failed: ${stderrLog}`));
+        } else {
+          resolve();
+        }
+      });
+    });
+
+    if (!fs.existsSync(sourcePath)) {
+      throw new Error('yt-dlp completed but source file not found on server');
+    }
+
+    console.log(`[ClapClip Dev Server] Trimming video via FFmpeg: ${start}s to ${end}s`);
+    const ffmpegArgs = [
+      '-y',
+      '-ss', String(start),
+      '-to', String(end),
+      '-i', sourcePath,
+      '-c:v', 'libx264',
+      '-c:a', 'aac',
+      outputPath
+    ];
+
+    currentProcess = spawn(ffmpegPath, ffmpegArgs);
+
+    let ffmpegErrors = '';
+    currentProcess.stderr.on('data', (data) => {
+      ffmpegErrors += data.toString();
+    });
+
+    await new Promise((resolve, reject) => {
+      currentProcess.on('close', (code) => {
+        if (code !== 0) {
+          reject(new Error(`ffmpeg trim failed: ${ffmpegErrors}`));
+        } else {
+          resolve();
+        }
+      });
+    });
+
+    if (!fs.existsSync(outputPath)) {
+      throw new Error('ffmpeg complete but output file not found on server');
+    }
+
+    const sourceStat = fs.statSync(sourcePath);
+    const clipStat = fs.statSync(outputPath);
+
+    // Delete source path immediately as it's no longer needed
+    try {
+      if (fs.existsSync(sourcePath)) {
+        fs.unlinkSync(sourcePath);
+      }
+    } catch (err) {
+      console.warn('[ClapClip Dev Server] Temporary source file cleanup failed:', err.message);
+    }
+
+    return {
+      outputPath,
+      sourceSize: sourceStat.size,
+      clipSize: clipStat.size
+    };
+
+  } catch (err) {
+    // Cleanup if failure occurs in helper
+    try {
+      if (fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
+    } catch (_) {}
+    try {
+      if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+    } catch (_) {}
+    throw err;
+  } finally {
+    req.off('close', handleDisconnect);
+  }
+}
+
 import * as db from './src/db.js';
 import { logAuditEvent } from './src/auditLogger.js';
 
@@ -696,7 +813,6 @@ export default defineConfig(({ mode }) => {
             req.on('data', chunk => { body += chunk; });
             req.on('end', async () => {
               const runJob = async () => {
-                let child = null;
                 let outputPath = null;
                 let logId = null;
 
@@ -731,95 +847,18 @@ export default defineConfig(({ mode }) => {
                   // A. Get fresh token
                   const accessToken = await getValidAccessTokenForChannel(channelId);
 
-                  // B. Clip video locally using yt-dlp & ffmpeg
-                  const ytdlpPath = await ensureYtdlpBinary();
-                  const tempDir = path.join(__dirname, 'temp');
-                  if (!fs.existsSync(tempDir)) {
-                    fs.mkdirSync(tempDir, { recursive: true });
-                  }
-
-                  const safeTitle = title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
-                  const timestamp = Date.now();
-
-                  const sourcePath = path.join(
-                    tempDir,
-                    `source_${safeTitle}_${timestamp}.mp4`
-                  );
-
-                  outputPath = path.join(
-                    tempDir,
-                    `clip_${safeTitle}_${timestamp}.mp4`
-                  );
-                  const ytdlpArgs = [
-                    '--ffmpeg-location', ffmpegPath,
-                    '--js-runtimes', 'node',
-                    '-f', '18',
-                    `https://www.youtube.com/watch?v=${v}`,
-                    '-o', sourcePath
-                  ];
-                  console.log(`[ClapClip Dev Server] Clipping for upload: v=${v}, range=${start}-${end}`);
-
-                  child = spawn(ytdlpPath, ytdlpArgs);
-
-                  let stderrLog = '';
-                  child.stderr.on('data', (data) => {
-                    stderrLog += data.toString();
-                  });
-
-                  // Promise wrapper for child process
-                  await new Promise((resolve, reject) => {
-                    child.on('close', (code) => {
-                      if (code !== 0) {
-                        reject(new Error(`yt-dlp failed: ${stderrLog}`));
-                      } else {
-                        resolve();
-                      }
-                    });
-                    req.on('close', () => {
-                      if (child && !child.killed) child.kill();
-                    });
-                  });
-                  await new Promise((resolve, reject) => {
-                    const ffmpegArgs = [
-                      '-y',
-                      '-ss', String(start),
-                      '-to', String(end),
-                      '-i', sourcePath,
-                      '-c:v', 'libx264',
-                      '-c:a', 'aac',
-                      outputPath
-                    ];
-
-                    const ffmpegProcess = spawn(ffmpegPath, ffmpegArgs);
-
-                    let ffmpegErrors = '';
-
-                    ffmpegProcess.stderr.on('data', (data) => {
-                      ffmpegErrors += data.toString();
-                    });
-
-                    ffmpegProcess.on('close', (code) => {
-                      if (code !== 0) {
-                        reject(new Error(`ffmpeg trim failed: ${ffmpegErrors}`));
-                      } else {
-                        resolve();
-                      }
-                    });
-                  });
-                  if (!fs.existsSync(outputPath)) {
-                    throw new Error('Clipping complete but output file not found on server');
-                  }
+                  // B. Clip video locally using shared helper
+                  const clipResult = await clipYoutubeVideo(v, start, end, title, req);
+                  outputPath = clipResult.outputPath;
+                  const sourceSize = clipResult.sourceSize;
+                  const clipSize = clipResult.clipSize;
 
                   // C. Upload file to YouTube via multipart related API
                   console.log(`[ClapClip Dev Server] Uploading file to YouTube: ${outputPath}`);
-                  console.log('SOURCE FILE:', sourcePath);
                   console.log('CLIP FILE:', outputPath);
+                  console.log('SOURCE SIZE:', sourceSize);
+                  console.log('CLIP SIZE:', clipSize);
 
-                  const sourceStat = fs.statSync(sourcePath);
-                  const clipStat = fs.statSync(outputPath);
-
-                  console.log('SOURCE SIZE:', sourceStat.size);
-                  console.log('CLIP SIZE:', clipStat.size);
                   const fileBuffer = fs.readFileSync(outputPath);
                   const boundary = '-------314159265358979323846';
 
@@ -871,12 +910,13 @@ export default defineConfig(({ mode }) => {
                   const uploadData = await uploadRes.json();
                   const newVideoId = uploadData.id;
                   console.log(`[ClapClip Dev Server] Uploaded successfully: videoId = ${newVideoId}`);
+
                   try {
-                    if (fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
-                    if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
+                    if (outputPath && fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
                   } catch (err) {
                     console.warn('Temp file cleanup failed:', err.message);
                   }
+
                   // D. Add uploaded video to playlist (if playlist selected)
                   if (playlistId) {
                     console.log(`[ClapClip Dev Server] Assigning video ${newVideoId} to playlist ${playlistId}`);
@@ -911,11 +951,6 @@ export default defineConfig(({ mode }) => {
                   await db.updateUploadLog(logId, 'completed', { youtubeVideoId: newVideoId });
                   logAuditEvent('upload_completed', { videoId: v, youtubeVideoId: newVideoId, channelId });
 
-                  // E. Clean up local file
-                  fs.unlink(outputPath, (err) => {
-                    if (err) console.error('[ClapClip Dev Server] Error deleting upload file:', err);
-                  });
-
                   // F. Respond back
                   res.statusCode = 200;
                   res.setHeader('Content-Type', 'application/json');
@@ -929,7 +964,9 @@ export default defineConfig(({ mode }) => {
                   console.error('[ClapClip Upload Server Error]:', err);
 
                   if (outputPath && fs.existsSync(outputPath)) {
-                    fs.unlink(outputPath, () => { });
+                    try {
+                      fs.unlinkSync(outputPath);
+                    } catch (_) {}
                   }
                   if (logId) {
                     await db.updateUploadLog(logId, 'failed', { errorMessage: err.message });
@@ -977,69 +1014,39 @@ export default defineConfig(({ mode }) => {
               return;
             }
 
+            const safeTitle = title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+
             try {
-              const ytdlpPath = await ensureYtdlpBinary();
-              const tempDir = path.join(__dirname, 'temp');
-              if (!fs.existsSync(tempDir)) {
-                fs.mkdirSync(tempDir, { recursive: true });
-              }
+              console.log(`[ClapClip Dev Server] Starting download and clip: v=${videoId}, start=${start}s, end=${end}s`);
+              
+              const { outputPath } = await clipYoutubeVideo(videoId, start, end, title, req);
 
-              const safeTitle = title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
-              const outputFilename = `clip_${safeTitle}_${Date.now()}.mp4`;
-              const outputPath = path.join(tempDir, outputFilename);
+              res.statusCode = 200;
+              res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp4"`);
+              res.setHeader('Content-Type', 'video/mp4');
 
-              const ytdlpArgs = [
-                '--ffmpeg-location', ffmpegPath,
-                '--js-runtimes', 'node',
-                '-f', '18',
-                `https://www.youtube.com/watch?v=${videoId}`,
-                '-o', outputPath
-              ];
-
-              console.log(`[ClapClip Dev Server] Starting download: v=${videoId}, start=${start}s, end=${end}s`);
-
-              const child = spawn(ytdlpPath, ytdlpArgs);
-
-              let stderrLog = '';
-              child.stderr.on('data', (data) => {
-                stderrLog += data.toString();
-              });
-
-              child.on('close', (code) => {
-                if (code !== 0) {
-                  console.error(`[ClapClip Dev Server] yt-dlp failed with exit code ${code}`);
-                  res.statusCode = 500;
-                  res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify({ error: 'Failed to download and trim video clip', details: stderrLog }));
-                  return;
-                }
-
-                if (!fs.existsSync(outputPath)) {
-                  res.statusCode = 500;
-                  res.setHeader('Content-Type', 'application/json');
-                  res.end(JSON.stringify({ error: 'Trimmed video file was not found on server' }));
-                  return;
-                }
-
-                res.statusCode = 200;
-                res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp4"`);
-                res.setHeader('Content-Type', 'video/mp4');
-
-                const fileStream = fs.createReadStream(outputPath);
-                fileStream.pipe(res);
-
-                res.on('finish', () => {
-                  fs.unlink(outputPath, (err) => {
-                    if (err) console.error('[ClapClip Dev Server] Error deleting temp file:', err);
-                  });
+              const fileStream = fs.createReadStream(outputPath);
+              
+              let cleanedUp = false;
+              const cleanup = () => {
+                if (cleanedUp) return;
+                cleanedUp = true;
+                fs.unlink(outputPath, (err) => {
+                  if (err && err.code !== 'ENOENT') {
+                    console.error('[ClapClip Dev Server] Error deleting clip temp file:', err);
+                  }
                 });
+              };
+
+              fileStream.on('error', (err) => {
+                console.error('[ClapClip Dev Server] File stream error:', err);
+                cleanup();
               });
 
-              req.on('close', () => {
-                if (child && !child.killed) {
-                  child.kill();
-                }
-              });
+              res.on('finish', cleanup);
+              res.on('close', cleanup);
+
+              fileStream.pipe(res);
 
             } catch (error) {
               console.error('[ClapClip Dev Server] Internal error:', error);
