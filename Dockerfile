@@ -43,7 +43,7 @@ COPY --chown=node:node cookies.txt /app/cookies.txt
 
 # Download platform-specific yt-dlp binary during build (ensures no runtime fetch is needed)
 RUN curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /app/bin/yt-dlp && \
-    chmod +x /app/bin/yt-dlp
+    chmod +x /app/bin/yt-dlp && mkdir -p /app/logs
 
 EXPOSE 5173
 
