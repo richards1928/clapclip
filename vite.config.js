@@ -17,7 +17,7 @@ process.on('unhandledRejection', (reason, promise) => {
 function spawn(command, args, options) {
   const isYtdlp = command.includes('yt-dlp');
   const isFfmpeg = command.includes('ffmpeg');
-  
+
   if (isYtdlp) {
     console.log(`[YT-DLP INVOCATION] ${command} ${args.join(' ')}`);
   } else if (isFfmpeg) {
@@ -65,14 +65,14 @@ function wrapApiHandler(name, handler) {
     } catch (err) {
       const duration = Date.now() - start;
       console.error(`[API EXCEPTION] [${requestId}] ${req.method} ${req.url} failed after ${duration}ms:`, err.stack || err);
-      
+
       if (!res.headersSent) {
         res.statusCode = 500;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ 
-          error: 'Internal server error', 
+        res.end(JSON.stringify({
+          error: 'Internal server error',
           details: err.message,
-          stack: err.stack 
+          stack: err.stack
         }));
       }
     }
@@ -88,10 +88,10 @@ function wrapAsyncCallback(res, callback) {
       if (!res.headersSent) {
         res.statusCode = 500;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ 
-          error: 'Internal server error', 
+        res.end(JSON.stringify({
+          error: 'Internal server error',
           details: err.message,
-          stack: err.stack 
+          stack: err.stack
         }));
       }
     }
@@ -426,7 +426,7 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
           console.error(`[YT-DLP FAILURE] format: bv*+ba/b`);
           console.error(`[YT-DLP FAILURE] exit code: ${processExitCode}, signal: ${processSignal}`);
           console.error(`[YT-DLP FAILURE] stdout: ${stdoutLog}`);
-          
+
           console.error('----- YTDLP STDERR BEGIN -----');
           console.error(stderrLog);
           console.error('----- YTDLP STDERR END -----');
@@ -457,7 +457,7 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
     console.log(`[FFMPEG INVOCATION] Attempting stream copy: ${ffmpegPath} ${ffmpegArgs.join(' ')}`);
 
     let ffmpegErrors = '';
-    
+
     const runFfmpeg = (args) => {
       return new Promise((resolve, reject) => {
         const proc = spawn(ffmpegPath, args);
@@ -492,7 +492,7 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
       // Clean up failed output if exists
       try {
         if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
-      } catch (_) {}
+      } catch (_) { }
 
       // Strategy 2: Fallback to highly optimized transcoding
       ffmpegArgs = [
@@ -540,10 +540,10 @@ async function clipYoutubeVideo(videoId, start, end, title, req) {
     // Cleanup if failure occurs in helper
     try {
       if (fs.existsSync(sourcePath)) fs.unlinkSync(sourcePath);
-    } catch (_) {}
+    } catch (_) { }
     try {
       if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
-    } catch (_) {}
+    } catch (_) { }
     throw err;
   } finally {
     req.off('close', handleDisconnect);
@@ -831,7 +831,10 @@ export default defineConfig(({ mode }) => {
 
             // Encode secrets into state param to receive them back in callback (stateless oauth)
             const state = Buffer.from(JSON.stringify({ clientId, clientSecret })).toString('base64');
-            const redirectUri = `https://clapclip-production.up.railway.app/api/callback`;
+            const redirectUri =
+              process.env.NODE_ENV === 'production'
+                ? 'https://clapclip-production.up.railway.app/api/callback'
+                : 'http://localhost:5173/api/callback';
 
             const scopes = [
               'https://www.googleapis.com/auth/youtube.upload',
@@ -886,7 +889,10 @@ export default defineConfig(({ mode }) => {
               throw new Error('Google OAuth credentials not found (missing client ID or client secret)');
             }
 
-            const redirectUri = `https://clapclip-production.up.railway.app/api/callback`;
+            const redirectUri =
+              process.env.NODE_ENV === 'production'
+                ? 'https://clapclip-production.up.railway.app/api/callback'
+                : 'http://localhost:5173/api/callback';
 
             // Exchange authorization code for token
             const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -1217,7 +1223,7 @@ export default defineConfig(({ mode }) => {
                   if (outputPath && fs.existsSync(outputPath)) {
                     try {
                       fs.unlinkSync(outputPath);
-                    } catch (_) {}
+                    } catch (_) { }
                   }
                   if (logId) {
                     await db.updateUploadLog(logId, 'failed', { errorMessage: err.message });
@@ -1268,7 +1274,7 @@ export default defineConfig(({ mode }) => {
             const safeTitle = title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
 
             console.log(`[ClapClip Dev Server] Starting download and clip: v=${videoId}, start=${start}s, end=${end}s`);
-            
+
             const { outputPath } = await clipYoutubeVideo(videoId, start, end, title, req);
 
             res.statusCode = 200;
@@ -1276,7 +1282,7 @@ export default defineConfig(({ mode }) => {
             res.setHeader('Content-Type', 'video/mp4');
 
             const fileStream = fs.createReadStream(outputPath);
-            
+
             let cleanedUp = false;
             const cleanup = () => {
               if (cleanedUp) return;
