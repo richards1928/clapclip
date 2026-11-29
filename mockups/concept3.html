@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Concept 3: Luminous Gallery - ClapClip Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-warm: #FAFAF7;
+      --bg-white: #FFFFFF;
+      --bg-island: rgba(255, 255, 255, 0.95);
+      
+      --color-charcoal: #20242C;
+      --color-gray: #6B7280;
+      
+      --color-orange: #FF6B35;
+      --color-blue: #4169E1;
+      --color-yellow: #FFD447;
+      --color-mint: #42CBA5;
+      --color-mint-soft: #EEFAF6;
+      
+      --border-subtle: #ECECE6;
+      --border-focus: #42CBA5;
+      
+      --shadow-float: 0 10px 30px rgba(32, 36, 44, 0.08), 0 2px 6px rgba(32, 36, 44, 0.04);
+      --shadow-card: 0 4px 18px rgba(32, 36, 44, 0.05);
+      
+      --radius-sm: 10px;
+      --radius-md: 16px;
+      --radius-lg: 24px;
+      --radius-pill: 9999px;
+      
+      --font-outfit: 'Outfit', sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+    
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    
+    body {
+      background: var(--bg-warm);
+      color: var(--color-charcoal);
+      font-family: var(--font-outfit);
+      padding: 16px 24px;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+    
+    .gallery-shell {
+      max-width: 1560px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    /* Header */
+    .gallery-header {
+      background: var(--bg-white);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: var(--shadow-card);
+    }
+    
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    
+    .brand-symbol {
+      width: 38px;
+      height: 38px;
+      background: var(--color-mint);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-charcoal);
+      font-weight: 800;
+      font-size: 1.1rem;
+      box-shadow: 0 3px 10px rgba(66, 203, 165, 0.35);
+    }
+    
+    .brand-name {
+      font-size: 1.25rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      color: var(--color-charcoal);
+    }
+    
+    .brand-badge {
+      font-size: 0.68rem;
+      font-weight: 700;
+      background: var(--color-mint-soft);
+      color: #11684F;
+      padding: 3px 8px;
+      border-radius: 20px;
+      border: 1px solid rgba(66, 203, 165, 0.3);
+    }
+    
+    .center-nav {
+      display: flex;
+      background: #F3F3EE;
+      padding: 4px;
+      border-radius: var(--radius-pill);
+      gap: 6px;
+    }
+    
+    .center-btn {
+      padding: 8px 20px;
+      border-radius: var(--radius-pill);
+      border: none;
+      background: transparent;
+      font-family: var(--font-outfit);
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--color-gray);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    
+    .center-btn.active {
+      background: var(--bg-white);
+      color: var(--color-charcoal);
+      box-shadow: 0 2px 8px rgba(32, 36, 44, 0.08);
+    }
+    
+    .header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    
+    .btn-sync-chan {
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-subtle);
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+    
+    .btn-sync-chan:hover {
+      border-color: var(--color-mint);
+      background: var(--color-mint-soft);
+    }
+    
+    /* Layout */
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: 1fr 450px;
+      gap: 18px;
+    }
+    
+    /* Cinema Viewport Stage */
+    .cinema-stage {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    .cinema-search {
+      background: var(--bg-white);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 8px 10px 8px 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: var(--shadow-card);
+    }
+    
+    .cinema-search input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-family: var(--font-outfit);
+      font-size: 0.95rem;
+      color: var(--color-charcoal);
+    }
+    
+    .btn-load-mint {
+      background: var(--color-mint);
+      color: var(--color-charcoal);
+      border: none;
+      padding: 10px 22px;
+      border-radius: 14px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 3px 12px rgba(66, 203, 165, 0.35);
+      transition: all 0.15s ease;
+    }
+    
+    .btn-load-mint:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 5px 16px rgba(66, 203, 165, 0.45);
+    }
+    
+    /* Canvas Card */
+    .cinema-card {
+      background: var(--bg-white);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+      position: relative;
+    }
+    
+    .cinema-screen {
+      aspect-ratio: 16 / 9;
+      background: #14171E;
+      border-radius: var(--radius-md);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    
+    .screen-glow {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 50% 50%, rgba(66, 203, 165, 0.25), transparent 60%),
+                  radial-gradient(circle at 80% 20%, rgba(255, 212, 71, 0.2), transparent 50%),
+                  linear-gradient(180deg, #181C24 0%, #0F1218 100%);
+    }
+    
+    .play-halo {
+      position: relative;
+      z-index: 2;
+      width: 76px;
+      height: 76px;
+      background: rgba(255, 255, 255, 0.95);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--color-charcoal);
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+      transition: transform 0.2s ease;
+    }
+    
+    .play-halo:hover {
+      transform: scale(1.08);
+    }
+    
+    /* Dynamic Island Control Strip */
+    .dynamic-island {
+      margin-top: 14px;
+      background: #F8F8F4;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-pill);
+      padding: 8px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .island-meta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    
+    .island-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+    }
+    
+    .island-dur {
+      background: var(--color-yellow);
+      color: var(--color-charcoal);
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    
+    .island-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    
+    .btn-island-play {
+      background: var(--color-charcoal);
+      color: white;
+      border: none;
+      padding: 8px 18px;
+      border-radius: var(--radius-pill);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    
+    .btn-island-export {
+      background: var(--color-orange);
+      color: white;
+      border: none;
+      padding: 8px 20px;
+      border-radius: var(--radius-pill);
+      font-size: 0.85rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 2px 10px rgba(255, 107, 53, 0.35);
+    }
+    
+    /* Soundwave Scrubber */
+    .timeline-showcase {
+      background: var(--bg-white);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    .soundwave-track {
+      height: 70px;
+      background: #F6F6F2;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-subtle);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+    }
+    
+    .soundwave-bars {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+      padding: 0 10px;
+      opacity: 0.35;
+    }
+    
+    .wave-bar {
+      width: 3px;
+      background: var(--color-charcoal);
+      border-radius: 2px;
+    }
+    
+    .soundwave-selection {
+      position: absolute;
+      left: 15%;
+      width: 55%;
+      height: 100%;
+      background: rgba(66, 203, 165, 0.18);
+      border-top: 3px solid var(--color-mint);
+      border-bottom: 3px solid var(--color-mint);
+      box-shadow: 0 0 20px rgba(66, 203, 165, 0.2);
+    }
+    
+    .soundwave-handle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 14px;
+      background: var(--color-mint);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: ew-resize;
+    }
+    
+    .soundwave-handle.left {
+      left: 15%;
+      border-radius: 6px 0 0 6px;
+    }
+    
+    .soundwave-handle.right {
+      left: calc(70% - 14px);
+      border-radius: 0 6px 6px 0;
+    }
+    
+    .soundwave-playhead {
+      position: absolute;
+      left: 38%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--color-blue);
+      z-index: 5;
+    }
+    
+    /* Fine-tune */
+    .fine-tune-duo {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    
+    .tune-card-light {
+      background: #F8F8F4;
+      border-radius: var(--radius-md);
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    
+    .tune-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--color-gray);
+      text-transform: uppercase;
+    }
+    
+    .tune-input-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+    }
+    
+    .tune-val {
+      font-family: var(--font-mono);
+      font-size: 1.3rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+      border: none;
+      background: transparent;
+      width: 80px;
+    }
+    
+    .tune-pills {
+      display: flex;
+      gap: 6px;
+    }
+    
+    .tune-pills button {
+      flex: 1;
+      background: white;
+      border: 1px solid var(--border-subtle);
+      border-radius: 6px;
+      padding: 4px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    
+    /* Right Side: Media Gallery & Metadata */
+    .gallery-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    .curator-card {
+      background: var(--bg-white);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    
+    .curator-title {
+      font-size: 1rem;
+      font-weight: 800;
+      color: var(--color-charcoal);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    
+    .curator-input {
+      background: #F8F8F4;
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-family: var(--font-outfit);
+      font-size: 0.9rem;
+      color: var(--color-charcoal);
+      outline: none;
+    }
+    
+    .curator-input:focus {
+      background: white;
+      border-color: var(--color-mint);
+    }
+    
+    /* Saved Showcase Cards */
+    .showcase-bin {
+      background: var(--bg-white);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    
+    .showcase-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: 380px;
+      overflow-y: auto;
+    }
+    
+    .showcase-card {
+      border: 1px solid var(--border-subtle);
+      background: #F9F9F6;
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      gap: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    
+    .showcase-card:hover {
+      background: white;
+      border-color: var(--color-mint);
+      box-shadow: var(--shadow-card);
+      transform: translateY(-1px);
+    }
+    
+    .showcase-thumb {
+      width: 80px;
+      height: 60px;
+      background: #252830;
+      border-radius: 8px;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      flex-shrink: 0;
+    }
+    
+    .thumb-pill {
+      position: absolute;
+      bottom: 4px;
+      right: 4px;
+      background: rgba(0, 0, 0, 0.7);
+      color: white;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 3px;
+    }
+    
+    .showcase-details {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+    }
+    
+    .showcase-name {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+    }
+    
+    .showcase-tags {
+      display: flex;
+      gap: 4px;
+    }
+    
+    .showcase-tag {
+      font-size: 0.68rem;
+      font-weight: 600;
+      background: white;
+      border: 1px solid var(--border-subtle);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: var(--color-gray);
+    }
+  </style>
+</head>
+<body>
+  <div class="gallery-shell">
+    <!-- Header -->
+    <header class="gallery-header">
+      <div class="brand-group">
+        <div class="brand-symbol">▶</div>
+        <div>
+          <div class="brand-name">CLAPCLIP STUDIO</div>
+          <span class="brand-badge">Luminous Creator Edition</span>
+        </div>
+      </div>
+
+      <nav class="center-nav">
+        <button class="center-btn active">Trimmer & Studio</button>
+        <button class="center-btn">YouTube Channels</button>
+        <button class="center-btn">Media Library</button>
+      </nav>
+
+      <div class="header-right">
+        <button class="btn-sync-chan">
+          <span style="color: var(--color-mint)">●</span>
+          <span>My YouTube Studio</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Workspace Grid -->
+    <main class="gallery-grid">
+      <!-- Left: Cinema Canvas Stage -->
+      <section class="cinema-stage">
+        <!-- Search Input -->
+        <div class="cinema-search">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input type="text" value="https://www.youtube.com/watch?v=5qap5aO4i9A">
+          <button class="btn-load-mint">
+            <span>Load Video</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+
+        <!-- Cinema Screen Card -->
+        <div class="cinema-card">
+          <div class="cinema-screen">
+            <div class="screen-glow"></div>
+            <div class="play-halo">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="#20242C"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            </div>
+          </div>
+
+          <!-- Dynamic Island Control Bar -->
+          <div class="dynamic-island">
+            <div class="island-meta">
+              <span class="island-title">Lofi Girl - Chill Study Radio Session</span>
+              <span class="island-dur">00:33.4 Clip</span>
+            </div>
+
+            <div class="island-controls">
+              <button class="btn-island-play">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="white"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <span>Preview Cut</span>
+              </button>
+              <button class="btn-island-export">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>Export MP4</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Soundwave Timeline Showcase -->
+        <div class="timeline-showcase">
+          <div style="display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 800; font-size: 0.95rem; text-transform: uppercase; letter-spacing: 0.04em;">Waveform Sound Scrubber</span>
+            <span style="font-family: var(--font-mono); font-size: 0.85rem; color: var(--color-mint); font-weight: 700;">IN: 00:12.4 → OUT: 00:45.8</span>
+          </div>
+
+          <div class="soundwave-track">
+            <!-- Simulated waveform bars -->
+            <div class="soundwave-bars">
+              <div class="wave-bar" style="height: 18px;"></div>
+              <div class="wave-bar" style="height: 35px;"></div>
+              <div class="wave-bar" style="height: 48px;"></div>
+              <div class="wave-bar" style="height: 24px;"></div>
+              <div class="wave-bar" style="height: 42px;"></div>
+              <div class="wave-bar" style="height: 56px;"></div>
+              <div class="wave-bar" style="height: 30px;"></div>
+              <div class="wave-bar" style="height: 45px;"></div>
+              <div class="wave-bar" style="height: 60px;"></div>
+              <div class="wave-bar" style="height: 38px;"></div>
+              <div class="wave-bar" style="height: 50px;"></div>
+              <div class="wave-bar" style="height: 28px;"></div>
+              <div class="wave-bar" style="height: 40px;"></div>
+              <div class="wave-bar" style="height: 55px;"></div>
+            </div>
+
+            <!-- Active Range -->
+            <div class="soundwave-selection"></div>
+            <div class="soundwave-handle left"></div>
+            <div class="soundwave-handle right"></div>
+            <div class="soundwave-playhead"></div>
+          </div>
+
+          <!-- Fine-tune Duo -->
+          <div class="fine-tune-duo">
+            <div class="tune-card-light">
+              <div class="tune-head">
+                <span>Start Point</span>
+                <span style="color: var(--color-blue); cursor: pointer;">Capture</span>
+              </div>
+              <div class="tune-input-wrap">
+                <input type="text" class="tune-val" value="12.4">
+                <span style="font-size: 0.8rem; color: var(--color-gray)">sec</span>
+              </div>
+              <div class="tune-pills">
+                <button>-5s</button>
+                <button>-1s</button>
+                <button>+1s</button>
+                <button>+5s</button>
+              </div>
+            </div>
+
+            <div class="tune-card-light">
+              <div class="tune-head">
+                <span>End Point</span>
+                <span style="color: var(--color-blue); cursor: pointer;">Capture</span>
+              </div>
+              <div class="tune-input-wrap">
+                <input type="text" class="tune-val" value="45.8">
+                <span style="font-size: 0.8rem; color: var(--color-gray)">sec</span>
+              </div>
+              <div class="tune-pills">
+                <button>-5s</button>
+                <button>-1s</button>
+                <button>+1s</button>
+                <button>+5s</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Curator & Showcase Gallery -->
+      <aside class="gallery-sidebar">
+        <!-- Curator Form -->
+        <div class="curator-card">
+          <div class="curator-title">
+            <span>Clip Curator</span>
+            <span style="background: var(--color-mint-soft); color: #11684F; font-size: 0.72rem; font-weight: 700; padding: 4px 8px; border-radius: 6px;">🔒 Safe Upload</span>
+          </div>
+
+          <input type="text" class="curator-input" value="Lofi Study Night Loop" placeholder="Clip Title">
+          <textarea class="curator-input" rows="2" placeholder="Clip notes and description..."></textarea>
+          <input type="text" class="curator-input" value="lofi, focus, beats" placeholder="Tags">
+
+          <button style="background: var(--color-charcoal); color: white; border: none; padding: 12px; border-radius: 12px; font-family: var(--font-outfit); font-size: 0.95rem; font-weight: 700; cursor: pointer;">
+            Add to Creator Showcase
+          </button>
+        </div>
+
+        <!-- Showcase Media Bin -->
+        <div class="showcase-bin">
+          <div class="curator-title">
+            <span>Creator Media Bin</span>
+            <span style="font-size: 0.8rem; color: var(--color-blue); font-weight: 700;">4 Items</span>
+          </div>
+
+          <div class="showcase-grid">
+            <div class="showcase-card">
+              <div class="showcase-thumb">
+                ▶
+                <span class="thumb-pill">12.5s</span>
+              </div>
+              <div class="showcase-details">
+                <span class="showcase-name">Acoustic Riff Hook</span>
+                <div class="showcase-tags">
+                  <span class="showcase-tag">#guitar</span>
+                  <span class="showcase-tag">#acoustic</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="showcase-card">
+              <div class="showcase-thumb">
+                ▶
+                <span class="thumb-pill">33.4s</span>
+              </div>
+              <div class="showcase-details">
+                <span class="showcase-name">Piano Chord Progression</span>
+                <div class="showcase-tags">
+                  <span class="showcase-tag">#piano</span>
+                  <span class="showcase-tag">#chords</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="showcase-card">
+              <div class="showcase-thumb">
+                ▶
+                <span class="thumb-pill">19.0s</span>
+              </div>
+              <div class="showcase-details">
+                <span class="showcase-name">Drum Beat Drop Breakdown</span>
+                <div class="showcase-tags">
+                  <span class="showcase-tag">#drums</span>
+                  <span class="showcase-tag">#beat</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+</body>
+</html>

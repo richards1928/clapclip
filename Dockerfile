@@ -1,54 +1,38 @@
-# Stage 1: Build & Dependencies
-FROM node:20-alpine AS builder
+FROM node:20-slim
+
+# Install system dependencies: ffmpeg, python3, curl, ca-certificates
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ffmpeg python3 curl ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# Copy lockfiles and install dependencies
+# Copy package files and install production dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --omit=dev
 
-# Copy codebase and compile production bundle
-COPY . .
-RUN npm run build
+# Download latest Linux yt-dlp binary at build time to bin/yt-dlp and make executable
+RUN mkdir -p bin && \
+    curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o bin/yt-dlp && \
+    chmod +x bin/yt-dlp
 
-# Stage 2: Runtime Environment
-FROM node:20-alpine AS runner
+# Copy application source code
+COPY server ./server
+COPY src ./src
+COPY scripts ./scripts
 
-# Install system utilities: ffmpeg, python3 (for yt-dlp script runner), and curl (for healthcheck)
-RUN apk add --no-cache ffmpeg python3 curl nodejs npm
-
-WORKDIR /app
-
-ENV NODE_ENV=production
-
-# Pre-create folders, database directory, and set permissions for non-privileged node user
-RUN mkdir -p backups logs temp bin database && \
+# Create data and temp directories with ownership for non-root node user
+RUN mkdir -p data temp && \
     chown -R node:node /app
 
-# Create symlink for clipper.db to allow persistent named volume mounting
-RUN ln -s /app/database/clipper.db /app/clipper.db && \
-    chown -h node:node /app/clipper.db
-
-# Switch to non-root execution
+# Run as non-root user
 USER node
 
-# Copy dependencies and compiled distribution assets
-COPY --chown=node:node package*.json ./
-COPY --chown=node:node --from=builder /app/node_modules ./node_modules
-COPY --chown=node:node --from=builder /app/dist ./dist
-COPY --chown=node:node --from=builder /app/vite.config.js ./vite.config.js
-COPY --chown=node:node --from=builder /app/index.html ./index.html
-COPY --chown=node:node --from=builder /app/src ./src
-COPY --chown=node:node cookies.txt /app/cookies.txt
+# Environment defaults
+ENV NODE_ENV=production
+ENV DATA_DIR=/app/data
 
-# Download platform-specific yt-dlp binary during build (ensures no runtime fetch is needed)
-RUN curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /app/bin/yt-dlp && \
-    chmod +x /app/bin/yt-dlp && mkdir -p /app/logs
+EXPOSE $PORT
 
-EXPOSE 5173
-
-HEALTHCHECK --interval=30s --timeout=10s --retries=3 \
-    CMD curl -f http://localhost:${PORT:-5173}/api/health || exit 1
-
-# Start server binding globally to allow external routing
-CMD ["npx", "vite", "--host", "0.0.0.0"]
+# Start with npm start
+CMD ["npm", "start"]

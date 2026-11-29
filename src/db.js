@@ -1,4 +1,5 @@
 import sqlite3 from 'sqlite3';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import crypto from 'crypto';
@@ -50,7 +51,37 @@ function isEncrypted(token) {
 
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dbPath = path.resolve(__dirname, '../clipper.db');
+
+/**
+ * Resolves the persistent data directory (DATA_DIR env, default ./data)
+ */
+export function getDataDir() {
+  const dir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.resolve(__dirname, '../data');
+  if (!fs.existsSync(dir)) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+    } catch (e) { /* ignore */ }
+  }
+  return dir;
+}
+
+/**
+ * Resolves the active database file path.
+ * Supports DATABASE_PATH environment variable for testing isolation.
+ * Defaults to DATA_DIR/clipper.db (or ./clipper.db fallback if present).
+ */
+export function getDatabasePath() {
+  if (process.env.DATABASE_PATH) {
+    return path.resolve(process.env.DATABASE_PATH);
+  }
+  // If legacy root clipper.db exists and data/clipper.db doesn't, migrate/fallback gracefully
+  const dataDb = path.join(getDataDir(), 'clipper.db');
+  const rootDb = path.resolve(__dirname, '../clipper.db');
+  if (!fs.existsSync(dataDb) && fs.existsSync(rootDb)) {
+    return rootDb;
+  }
+  return dataDb;
+}
 
 let db = null;
 
@@ -60,12 +91,28 @@ let db = null;
 export function openDb() {
   return new Promise((resolve, reject) => {
     if (db) return resolve(db);
-    db = new sqlite3.Database(dbPath, (err) => {
+    const activeDbPath = getDatabasePath();
+    db = new sqlite3.Database(activeDbPath, (err) => {
       if (err) return reject(err);
       db.run("PRAGMA foreign_keys = ON;", (err) => {
         if (err) return reject(err);
         resolve(db);
       });
+    });
+  });
+}
+
+/**
+ * Close the SQLite database connection and reset the internal handle.
+ * Essential for test isolation and clean shutdowns.
+ */
+export function closeDb() {
+  return new Promise((resolve, reject) => {
+    if (!db) return resolve();
+    db.close((err) => {
+      db = null;
+      if (err) return reject(err);
+      resolve();
     });
   });
 }

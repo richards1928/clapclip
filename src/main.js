@@ -1,6 +1,15 @@
 import { ClipPlayer, extractVideoId } from './player.js';
 import { saveClip, getClips, deleteClip, searchClips } from './storage.js';
 
+// Base API URL configuration for split deployment (e.g. Vercel frontend -> Railway backend)
+const API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+export function apiUrl(endpoint) {
+  if (!API_BASE_URL) return endpoint;
+  const path = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  return `${API_BASE_URL}${path}`;
+}
+
 // DOM Elements
 const urlInput = document.getElementById('youtube-url-input');
 const loadVideoBtn = document.getElementById('load-video-btn');
@@ -72,8 +81,235 @@ let isSettingUpVideo = false;
 let currentVideoDetails = null;
 let editingClipId = null; // To support editing saved clips
 
+/**
+ * Professional Studio Toast Notification System
+ * Replaces intrusive window.alert with non-blocking studio alerts
+ * @param {string} message - Notification text
+ * @param {'info' | 'success' | 'error'} type - Status indicator type
+ * @param {number} durationMs - Auto-dismiss timeout (default: 4000ms)
+ */
+function showToast(message, type = 'info', durationMs = 4000, details = null) {
+  let container = document.getElementById('toast-container');
+  if (!container) {
+    container = document.createElement('div');
+    container.id = 'toast-container';
+    container.setAttribute('aria-live', 'polite');
+    document.body.appendChild(container);
+  }
+
+  const toast = document.createElement('div');
+  const typeClass = type === 'success' ? 'toast-success' : type === 'error' ? 'toast-error' : 'toast-info';
+  toast.className = `studio-toast ${typeClass}`;
+
+  const indicator = document.createElement('div');
+  indicator.className = 'toast-indicator';
+
+  const content = document.createElement('div');
+  content.className = 'toast-content';
+
+  const textMsg = document.createElement('div');
+  textMsg.className = 'toast-msg';
+  textMsg.innerHTML = message;
+  content.appendChild(textMsg);
+
+  let timeoutId = null;
+
+  if (details) {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'toast-details-toggle';
+    toggleBtn.textContent = 'Show details';
+
+    const detailsPre = document.createElement('pre');
+    detailsPre.className = 'toast-details-pre hidden';
+    detailsPre.textContent = typeof details === 'string' ? details : JSON.stringify(details, null, 2);
+
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isHidden = detailsPre.classList.contains('hidden');
+      if (isHidden) {
+        detailsPre.classList.remove('hidden');
+        toggleBtn.textContent = 'Hide details';
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = null;
+        }
+      } else {
+        detailsPre.classList.add('hidden');
+        toggleBtn.textContent = 'Show details';
+        timeoutId = setTimeout(dismiss, 4000);
+      }
+    });
+
+    content.appendChild(toggleBtn);
+    content.appendChild(detailsPre);
+  }
+
+  const closeBtn = document.createElement('button');
+  closeBtn.className = 'toast-close-btn';
+  closeBtn.innerHTML = '&times;';
+  closeBtn.title = 'Dismiss';
+  closeBtn.addEventListener('click', () => dismiss());
+
+  toast.appendChild(indicator);
+  toast.appendChild(content);
+  toast.appendChild(closeBtn);
+  container.appendChild(toast);
+
+  requestAnimationFrame(() => {
+    toast.classList.add('visible');
+  });
+
+  timeoutId = setTimeout(dismiss, details ? Math.max(durationMs, 8000) : durationMs);
+
+  function dismiss() {
+    if (timeoutId) clearTimeout(timeoutId);
+    toast.classList.remove('visible');
+    setTimeout(() => {
+      if (toast.parentNode) {
+        toast.parentNode.removeChild(toast);
+      }
+    }, 200);
+  }
+}
+
+// Drawer Controller & Theme Engine
+let drawerController = null;
+
+function initTheme() {
+  const savedTheme = localStorage.getItem('clapclip_theme');
+  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const activeTheme = savedTheme || (prefersDark ? 'dark' : 'light');
+  applyTheme(activeTheme);
+
+  document.querySelectorAll('.theme-toggle-btn').forEach(btn => {
+    btn.addEventListener('click', toggleTheme);
+  });
+
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
+      if (!localStorage.getItem('clapclip_theme')) {
+        applyTheme(e.matches ? 'dark' : 'light');
+      }
+    });
+  }
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  const metaTheme = document.getElementById('meta-theme-color');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme === 'dark' ? '#0D0F12' : '#FAFAF7');
+  }
+
+  document.querySelectorAll('.theme-icon-sun').forEach(el => {
+    if (theme === 'dark') el.classList.remove('hidden');
+    else el.classList.add('hidden');
+  });
+  document.querySelectorAll('.theme-icon-moon').forEach(el => {
+    if (theme === 'dark') el.classList.add('hidden');
+    else el.classList.remove('hidden');
+  });
+}
+
+function toggleTheme() {
+  const current = document.documentElement.getAttribute('data-theme') || 'light';
+  const next = current === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('clapclip_theme', next);
+  applyTheme(next);
+  showToast(`Switched to ${next === 'dark' ? 'Dark' : 'Light'} mode`, 'info', 1800);
+}
+
+function initDrawer() {
+  const drawer = document.getElementById('inspector-pane');
+  const backdrop = document.getElementById('drawer-backdrop');
+  const openBtn = document.getElementById('drawer-toggle-btn');
+  const closeBtn = document.getElementById('close-inspector-drawer-btn');
+  const bottomNavLibraryBtn = document.getElementById('bottom-nav-media-bin-btn');
+
+  function openDrawer(view = null) {
+    if (view) {
+      const tab = document.querySelector(`.insp-tab[data-insp-target="${view}"]`);
+      if (tab) tab.click();
+    }
+    if (drawer) drawer.classList.add('drawer-open');
+    if (backdrop) backdrop.classList.add('active');
+  }
+
+  function closeDrawer() {
+    if (drawer) drawer.classList.remove('drawer-open');
+    if (backdrop) backdrop.classList.remove('active');
+  }
+
+  if (openBtn) openBtn.addEventListener('click', () => openDrawer());
+  if (closeBtn) closeBtn.addEventListener('click', closeDrawer);
+  if (backdrop) backdrop.addEventListener('click', closeDrawer);
+
+  if (bottomNavLibraryBtn) {
+    bottomNavLibraryBtn.addEventListener('click', () => {
+      switchTab('clipper-tab');
+      openDrawer('insp-mediabin-view');
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && drawer && drawer.classList.contains('drawer-open')) {
+      closeDrawer();
+    }
+  });
+
+  return { openDrawer, closeDrawer };
+}
+
+// Accessible Confirmation Modal Helper
+function showConfirmDialog(title, message, confirmText = 'Confirm', isDanger = true) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('confirm-modal');
+    if (!modal) {
+      resolve(confirm(message));
+      return;
+    }
+    const titleEl = document.getElementById('confirm-modal-title');
+    const msgEl = document.getElementById('confirm-modal-message');
+    const cancelBtn = document.getElementById('confirm-modal-cancel-btn');
+    const actionBtn = document.getElementById('confirm-modal-action-btn');
+    const closeBtn = document.getElementById('confirm-modal-close-btn');
+
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    if (actionBtn) {
+      actionBtn.textContent = confirmText;
+      actionBtn.className = isDanger ? 'btn btn-danger' : 'btn btn-primary';
+    }
+
+    modal.classList.remove('hidden');
+
+    function cleanup(result) {
+      modal.classList.add('hidden');
+      if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
+      if (closeBtn) closeBtn.removeEventListener('click', onCancel);
+      if (actionBtn) actionBtn.removeEventListener('click', onConfirm);
+      document.removeEventListener('keydown', onKey);
+      resolve(result);
+    }
+
+    function onCancel() { cleanup(false); }
+    function onConfirm() { cleanup(true); }
+    function onKey(e) {
+      if (e.key === 'Escape') cleanup(false);
+    }
+
+    if (cancelBtn) cancelBtn.addEventListener('click', onCancel, { once: true });
+    if (closeBtn) closeBtn.addEventListener('click', onCancel, { once: true });
+    if (actionBtn) actionBtn.addEventListener('click', onConfirm, { once: true });
+    document.addEventListener('keydown', onKey, { once: true });
+  });
+}
+
 // Initialize Application
 document.addEventListener('DOMContentLoaded', () => {
+  initTheme();
+  drawerController = initDrawer();
   setupEventListeners();
   renderLibrary();
   processURLParameters();
@@ -85,6 +321,10 @@ function setupEventListeners() {
   loadVideoBtn.addEventListener('click', handleLoadVideo);
   urlInput.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') handleLoadVideo();
+  });
+  urlInput.addEventListener('input', () => {
+    if (urlErrorMsg) urlErrorMsg.classList.add('hidden');
+    urlInput.classList.remove('error-border');
   });
 
   // Range Slider Sync
@@ -148,6 +388,51 @@ function setupEventListeners() {
     refreshLogsBtn.addEventListener('click', loadUploadLogs);
   }
 
+  const refreshPlaylistsBtn = document.getElementById('refresh-playlists-btn');
+  if (refreshPlaylistsBtn) {
+    refreshPlaylistsBtn.addEventListener('click', async () => {
+      const channelId = uploadChannelSelect.value;
+      if (channelId && channelId !== 'none' && channelId !== 'connect') {
+        await loadPlaylistsForChannel(channelId, true);
+        showToast('Playlists refreshed from YouTube', 'success', 2500);
+      }
+    });
+  }
+
+  // Inspector Tabs Listeners
+  document.querySelectorAll('.insp-tab').forEach(tab => {
+    tab.addEventListener('click', (e) => {
+      const targetId = e.currentTarget.dataset.inspTarget;
+      document.querySelectorAll('.insp-tab').forEach(t => t.classList.remove('active'));
+      e.currentTarget.classList.add('active');
+      document.querySelectorAll('.inspector-view').forEach(v => {
+        if (v.id === targetId) {
+          v.classList.add('active-view');
+        } else {
+          v.classList.remove('active-view');
+        }
+      });
+    });
+  });
+
+  // Rail Media Bin shortcut
+  const railMediaBinBtn = document.getElementById('rail-media-bin-btn');
+  if (railMediaBinBtn) {
+    railMediaBinBtn.addEventListener('click', () => {
+      switchTab('clipper-tab');
+      const mediaBinTab = document.querySelector('.insp-tab[data-insp-target="insp-mediabin-view"]');
+      if (mediaBinTab) mediaBinTab.click();
+    });
+  }
+
+  // Settings Rail button
+  const openSettingsBtn = document.getElementById('open-settings-btn');
+  if (openSettingsBtn) {
+    openSettingsBtn.addEventListener('click', () => {
+      authModal.classList.remove('hidden');
+    });
+  }
+
   // Library Listeners
   librarySearchInput.addEventListener('input', () => {
     renderLibrary(librarySearchInput.value);
@@ -164,11 +449,143 @@ function setupEventListeners() {
   copyButtons.forEach(btn => {
     btn.addEventListener('click', handleCopyLink);
   });
+
+  // Mobile Bottom Nav Settings
+  const bottomNavSettingsBtn = document.getElementById('bottom-nav-settings-btn');
+  if (bottomNavSettingsBtn) {
+    bottomNavSettingsBtn.addEventListener('click', () => {
+      authModal.classList.remove('hidden');
+    });
+  }
+
+  // Placeholder actions
+  const placeholderPasteBtn = document.getElementById('placeholder-paste-btn');
+  if (placeholderPasteBtn) {
+    placeholderPasteBtn.addEventListener('click', () => {
+      urlInput.focus();
+    });
+  }
+
+  const placeholderOpenLibraryBtn = document.getElementById('placeholder-open-library-btn');
+  if (placeholderOpenLibraryBtn) {
+    placeholderOpenLibraryBtn.addEventListener('click', () => {
+      const mediaBinTab = document.querySelector('.insp-tab[data-insp-target="insp-mediabin-view"]');
+      if (mediaBinTab) mediaBinTab.click();
+      if (drawerController && window.innerWidth < 1024) {
+        drawerController.openDrawer('insp-mediabin-view');
+      }
+    });
+  }
+
+  // Clipboard Paste Shortcut
+  const pasteClipboardBtn = document.getElementById('paste-clipboard-btn');
+  if (pasteClipboardBtn) {
+    pasteClipboardBtn.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          urlInput.value = text.trim();
+          handleLoadVideo();
+        }
+      } catch (err) {
+        urlInput.focus();
+      }
+    });
+  }
+
+  // Keyboard Navigation for Trimming
+  window.addEventListener('keydown', (e) => {
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
+    if (!activePlayer || clipperCard.classList.contains('disabled')) return;
+
+    const step = e.shiftKey ? 5.0 : 1.0;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      let newVal = parseFloat(startRangeInput.value) - step;
+      if (newVal < 0) newVal = 0;
+      updateStartTime(newVal);
+      showToast(`In Boundary: ${newVal.toFixed(1)}s`, 'info', 1200);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      let newVal = parseFloat(startRangeInput.value) + step;
+      if (newVal > parseFloat(endRangeInput.value)) newVal = parseFloat(endRangeInput.value);
+      updateStartTime(newVal);
+      showToast(`In Boundary: ${newVal.toFixed(1)}s`, 'info', 1200);
+    } else if (e.key === ' ' && e.target === document.body) {
+      e.preventDefault();
+      togglePreviewPlayback();
+    }
+  });
 }
 
 // Check url query params e.g. ?v=xxxx&start=10&end=20
 function processURLParameters() {
   const params = new URLSearchParams(window.location.search);
+
+  // Handle OAuth callback redirection
+  if (params.get('auth') === 'success') {
+    const channelName = params.get('channelName') || 'YouTube Channel';
+    const channelId = params.get('channelId') || '';
+
+    if (window.opener) {
+      try {
+        window.opener.postMessage({
+          type: 'YOUTUBE_AUTH_SUCCESS',
+          data: { channelId, channelName, status: 'connected' }
+        }, '*');
+        window.close();
+        return;
+      } catch (e) { /* ignore */ }
+    }
+
+    showToast(`Successfully authorized channel: ${channelName}`, 'success');
+    loadConnectedChannels().then(() => {
+      if (channelId && uploadChannelSelect) {
+        uploadChannelSelect.value = channelId;
+        handleChannelSelectChange();
+      }
+    });
+
+    const cleanUrl = window.location.pathname;
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
+
+  const tabParam = params.get('tab');
+  if (tabParam) {
+    switchTab(tabParam);
+  }
+  const themeParam = params.get('theme');
+  if (themeParam === 'dark' || themeParam === 'light') {
+    applyTheme(themeParam);
+  }
+  const inspParam = params.get('insp');
+  if (inspParam === 'mediabin') {
+    const mediaBinTab = document.querySelector('.insp-tab[data-insp-target="insp-mediabin-view"]');
+    if (mediaBinTab) mediaBinTab.click();
+  }
+  if (params.get('demo') === '1') {
+    if (getClips().length === 0) {
+      saveClip({
+        id: 'demo-1',
+        title: 'Studio Lighting Setup & Key Angles',
+        videoId: 'jNQXAC9IVRw',
+        videoTitle: 'Cinematic Creator Studio Tour',
+        startTime: 14.2,
+        endTime: 42.8,
+        tags: ['Studio', 'Lighting', 'B-Roll']
+      });
+      saveClip({
+        id: 'demo-2',
+        title: 'Color Grading Node Tree Walkthrough',
+        videoId: 'L_LUpnjgPso',
+        videoTitle: 'DaVinci Resolve Color Masterclass',
+        startTime: 120.0,
+        endTime: 165.5,
+        tags: ['Color', 'LUTs', 'Tutorial']
+      });
+      renderLibrary();
+    }
+  }
   const videoId = params.get('v') || params.get('video');
   const startParam = parseFloat(params.get('start') || params.get('s'));
   const endParam = parseFloat(params.get('end') || params.get('e'));
@@ -202,16 +619,16 @@ function processURLParameters() {
 
 // Handle Loading Video from Input
 function handleLoadVideo() {
-  const urlValue = urlInput.value;
+  const urlValue = urlInput.value ? urlInput.value.trim() : '';
   const videoId = extractVideoId(urlValue);
 
   if (!videoId) {
-    urlErrorMsg.classList.remove('hidden');
+    if (urlErrorMsg) urlErrorMsg.classList.remove('hidden');
     urlInput.classList.add('error-border');
     return;
   }
 
-  urlErrorMsg.classList.add('hidden');
+  if (urlErrorMsg) urlErrorMsg.classList.add('hidden');
   urlInput.classList.remove('error-border');
   loadVideo(videoId);
 }
@@ -222,9 +639,12 @@ function loadVideo(videoId, callback = null) {
   playerPlaceholder.classList.add('hidden');
   playerLoader.classList.remove('hidden');
   videoInfoBar.classList.add('hidden');
+  loadVideoBtn.classList.add('loading');
+  loadVideoBtn.disabled = true;
 
   // Disable controls until loaded
   clipperCard.classList.add('disabled');
+  clipperCard.setAttribute('title', 'Load a video to start trimming');
   saveFormCard.classList.add('disabled');
   editingClipId = null; // Clear edit session
 
@@ -232,13 +652,18 @@ function loadVideo(videoId, callback = null) {
     activePlayer.destroy();
     // Create new iframe container since destroy removes it
     const iframeWrapper = document.querySelector('.player-aspect-ratio');
-    const newTarget = document.createElement('div');
-    newTarget.id = 'yt-player-container';
-    iframeWrapper.appendChild(newTarget);
+    if (iframeWrapper) {
+      iframeWrapper.innerHTML = '';
+      const newTarget = document.createElement('div');
+      newTarget.id = 'yt-player-container';
+      iframeWrapper.appendChild(newTarget);
+    }
   }
 
   activePlayer = new ClipPlayer('yt-player-container', {
     onReady: (event) => {
+      loadVideoBtn.classList.remove('loading');
+      loadVideoBtn.disabled = false;
       playerLoader.classList.add('hidden');
       videoInfoBar.classList.remove('hidden');
       
@@ -260,6 +685,7 @@ function loadVideo(videoId, callback = null) {
       
       // Enable Clipper & Forms
       clipperCard.classList.remove('disabled');
+      clipperCard.removeAttribute('title');
       saveFormCard.classList.remove('disabled');
       
       isSettingUpVideo = false;
@@ -273,10 +699,12 @@ function loadVideo(videoId, callback = null) {
       updatePlayheadUI(currentTime);
     },
     onError: (err) => {
+      loadVideoBtn.classList.remove('loading');
+      loadVideoBtn.disabled = false;
       console.error('Player error occurred:', err);
       playerLoader.classList.add('hidden');
       playerPlaceholder.classList.remove('hidden');
-      alert('Failed to load video. Make sure playback inside embeds is allowed for this video.');
+      showToast('Failed to load video. Make sure playback inside embeds is allowed for this video.', 'error');
     }
   });
 
@@ -553,6 +981,20 @@ async function handleSaveFormSubmit(event) {
 
   // 3. If publishing to YouTube is requested
   if (channelId && channelId !== 'none' && channelId !== 'connect') {
+    const hasAck = localStorage.getItem('clapclip_copyright_ack') === 'true';
+    const ackCheckbox = document.getElementById('copyright-ack-checkbox');
+    const ackGroup = document.getElementById('copyright-ack-group');
+
+    if (!hasAck && (!ackCheckbox || !ackCheckbox.checked)) {
+      if (ackGroup) ackGroup.classList.remove('hidden');
+      showToast('Please confirm: "I own this content or have permission to upload it."', 'error', 6000);
+      return;
+    }
+
+    if (ackCheckbox && ackCheckbox.checked) {
+      localStorage.setItem('clapclip_copyright_ack', 'true');
+    }
+
     await uploadToYouTubeChannel(clipData, channelId, playlistId);
   } else if (channelId === 'none') {
     // Automatically trigger local clip download when saving to library
@@ -570,6 +1012,20 @@ function renderLibrary(query = '') {
     clearAllLibraryBtn.classList.remove('hidden');
   } else {
     clearAllLibraryBtn.classList.add('hidden');
+  }
+
+  // Update counter pill
+  const counterEl = document.getElementById('library-counter');
+  if (counterEl) {
+    counterEl.textContent = `${clips.length} Clip${clips.length === 1 ? '' : 's'}`;
+  }
+  const drawerCounter = document.getElementById('drawer-counter-badge');
+  if (drawerCounter) {
+    drawerCounter.textContent = clips.length;
+  }
+  const bottomNavCounter = document.getElementById('bottom-nav-counter-badge');
+  if (bottomNavCounter) {
+    bottomNavCounter.textContent = clips.length;
   }
 
   // Handle empty state
@@ -606,6 +1062,11 @@ function renderLibrary(query = '') {
     card.innerHTML = `
       <div class="clip-thumbnail-wrapper">
         <img class="clip-thumbnail" src="${thumbnail}" alt="Thumbnail">
+        <div class="clip-thumb-play-overlay">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4"></polygon>
+          </svg>
+        </div>
         <span class="clip-duration-badge">${duration.toFixed(1)}s</span>
       </div>
       <div class="clip-card-details">
@@ -703,8 +1164,9 @@ function startEditingClip(clip) {
 }
 
 // Delete Action
-function handleDeleteClip(id) {
-  if (confirm('Are you sure you want to delete this clip?')) {
+async function handleDeleteClip(id) {
+  const confirmed = await showConfirmDialog('Delete Saved Clip', 'Are you sure you want to delete this clip from your media library?', 'Delete', true);
+  if (confirmed) {
     deleteClip(id);
     if (editingClipId === id) {
       editingClipId = null;
@@ -713,15 +1175,18 @@ function handleDeleteClip(id) {
       clipTagsInput.value = '';
     }
     renderLibrary(librarySearchInput.value);
+    showToast('Clip deleted from library', 'info', 2500);
   }
 }
 
 // Clear all clips
-function handleClearAllLibrary() {
-  if (confirm('Are you sure you want to delete ALL clips from your library? This cannot be undone.')) {
+async function handleClearAllLibrary() {
+  const confirmed = await showConfirmDialog('Clear Entire Library', 'Are you sure you want to delete ALL clips from your library? This cannot be undone.', 'Clear All', true);
+  if (confirmed) {
     clearAllClips();
     editingClipId = null;
     renderLibrary();
+    showToast('All clips cleared from library', 'info', 2500);
   }
 }
 
@@ -775,7 +1240,7 @@ async function handleCopyLink(event) {
     }, 2000);
   } catch (err) {
     console.error('Failed to copy to clipboard:', err);
-    alert('Failed to copy. Please copy the text manually from the input field.');
+    showToast('Failed to copy. Please copy the text manually from the input field.', 'error');
   }
 }
 
@@ -797,7 +1262,7 @@ async function initYouTubeIntegration() {
 
   // Check server configuration
   try {
-    const configRes = await fetch('/api/config');
+    const configRes = await fetch(apiUrl('/api/config'), { credentials: 'include' });
     if (configRes.ok) {
       const configData = await configRes.json();
       isServerOAuthConfigured = !!configData.hasEnvCredentials;
@@ -843,6 +1308,15 @@ function switchTab(tabId) {
     }
   });
 
+  const viewLabel = document.getElementById('current-view-label');
+  if (viewLabel) {
+    viewLabel.textContent = tabId === 'dashboard-tab' ? 'YouTube Dashboard' : 'Studio Workspace';
+  }
+
+  if (drawerController) {
+    drawerController.closeDrawer();
+  }
+
   if (tabId === 'dashboard-tab') {
     loadConnectedChannels();
     loadUploadLogs();
@@ -852,7 +1326,7 @@ function switchTab(tabId) {
 // Retrieve connected channels list from server
 async function loadConnectedChannels() {
   try {
-    const res = await fetch('/api/channels');
+    const res = await fetch(apiUrl('/api/channels'), { credentials: 'include' });
     if (!res.ok) throw new Error('Failed to retrieve channels from server.');
     connectedChannels = await res.json();
     
@@ -926,9 +1400,9 @@ function renderChannelsDashboardGrid() {
       btn.disabled = true;
       try {
         await syncPlaylists(channel.channelId);
-        alert(`Playlists synced successfully for ${channel.channelName}!`);
+        showToast(`Playlists synced successfully for ${channel.channelName}!`, 'success');
       } catch (err) {
-        alert(`Failed to sync playlists: ${err.message}`);
+        showToast(`Failed to sync playlists: ${err.message}`, 'error');
       } finally {
         btn.textContent = originalText;
         btn.disabled = false;
@@ -936,11 +1410,13 @@ function renderChannelsDashboardGrid() {
     });
 
     card.querySelector('.disconnect-btn').addEventListener('click', async () => {
-      if (confirm(`Are you sure you want to disconnect channel ${channel.channelName}?`)) {
+      const confirmed = await showConfirmDialog('Disconnect YouTube Channel', `Are you sure you want to disconnect channel "${channel.channelName}"?`, 'Disconnect', true);
+      if (confirmed) {
         try {
           await disconnectChannel(channel.channelId);
+          showToast(`Channel "${channel.channelName}" disconnected`, 'info');
         } catch (err) {
-          alert(`Failed to disconnect channel: ${err.message}`);
+          showToast(`Failed to disconnect channel: ${err.message}`, 'error');
         }
       }
     });
@@ -951,10 +1427,11 @@ function renderChannelsDashboardGrid() {
 
 // Sync playlists list with server
 async function syncPlaylists(channelId) {
-  const res = await fetch('/api/playlists/sync', {
+  const res = await fetch(apiUrl('/api/playlists/sync'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ channelId })
+    body: JSON.stringify({ channelId }),
+    credentials: 'include'
   });
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
@@ -968,10 +1445,11 @@ async function syncPlaylists(channelId) {
 
 // Delete channel from server
 async function disconnectChannel(channelId) {
-  const res = await fetch('/api/channels/delete', {
+  const res = await fetch(apiUrl('/api/channels/delete'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ channelId })
+    body: JSON.stringify({ channelId }),
+    credentials: 'include'
   });
   if (!res.ok) {
     throw new Error('Failed to delete channel from server.');
@@ -991,7 +1469,7 @@ async function loadUploadLogs() {
   if (!tbody) return;
 
   try {
-    const res = await fetch('/api/uploads');
+    const res = await fetch(apiUrl('/api/uploads'), { credentials: 'include' });
     if (!res.ok) throw new Error('Failed to retrieve logs.');
     const logs = await res.json();
 
@@ -1056,45 +1534,54 @@ async function loadUploadLogs() {
 function handleChannelSelectChange() {
   const val = uploadChannelSelect.value;
   const labelSpan = saveClipBtn.querySelector('span');
+  const ackGroup = document.getElementById('copyright-ack-group');
 
   if (val === 'connect') {
     authModal.classList.remove('hidden');
     uploadChannelSelect.value = 'none';
     playlistGroup.classList.add('hidden');
+    if (ackGroup) ackGroup.classList.add('hidden');
     if (labelSpan) labelSpan.textContent = 'Save Clip to Library';
     return;
   }
 
   if (val === 'none') {
     playlistGroup.classList.add('hidden');
+    if (ackGroup) ackGroup.classList.add('hidden');
     if (labelSpan) labelSpan.textContent = 'Save Clip to Library';
   } else {
     playlistGroup.classList.remove('hidden');
+    if (ackGroup && localStorage.getItem('clapclip_copyright_ack') !== 'true') {
+      ackGroup.classList.remove('hidden');
+    }
     if (labelSpan) labelSpan.textContent = 'Save & Upload to YouTube';
     loadPlaylistsForChannel(val);
   }
 }
 
 // Load Playlists from YouTube API cache/sync for chosen channel
-async function loadPlaylistsForChannel(channelId) {
+async function loadPlaylistsForChannel(channelId, forceSync = false) {
   uploadPlaylistSelect.innerHTML = '<option value="">Loading playlists...</option>';
   uploadPlaylistSelect.disabled = true;
 
   try {
-    const res = await fetch('/api/playlists', {
+    const url = forceSync ? '/api/playlists/sync' : '/api/playlists';
+    const res = await fetch(apiUrl(url), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channelId })
+      body: JSON.stringify({ channelId }),
+      credentials: 'include'
     });
 
     if (!res.ok) {
-      throw new Error('Server failed to retrieve playlists.');
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.message || errData.error || 'Server failed to retrieve playlists.');
     }
 
     const data = await res.json();
     uploadPlaylistSelect.innerHTML = '<option value="">No Playlist (Upload Only)</option>';
     
-    data.playlists.forEach(p => {
+    (data.playlists || []).forEach(p => {
       const opt = document.createElement('option');
       opt.value = p.id;
       opt.textContent = p.title;
@@ -1111,20 +1598,20 @@ async function loadPlaylistsForChannel(channelId) {
 
 // Trigger Google OAuth window redirect process
 function handleTriggerOAuth() {
-  let url = '/api/auth';
+  let url = apiUrl('/api/auth');
 
   if (!isServerOAuthConfigured) {
     const clientId = oauthClientId.value.trim();
     const clientSecret = oauthClientSecret.value.trim();
 
     if (!clientId || !clientSecret) {
-      alert('Please enter both Client ID and Client Secret.');
+      showToast('Please enter both Client ID and Client Secret.', 'error');
       return;
     }
 
     localStorage.setItem('clapclip_google_client_id', clientId);
     localStorage.setItem('clapclip_google_client_secret', clientSecret);
-    url += `?clientId=${clientId}&clientSecret=${clientSecret}`;
+    url += (url.includes('?') ? '&' : '?') + `clientId=${clientId}&clientSecret=${clientSecret}`;
   }
 
   const width = 600;
@@ -1137,11 +1624,12 @@ function handleTriggerOAuth() {
 
 // Listen for popup auth messaging completion
 function handleOAuthMessage(event) {
-  if (event.origin !== window.location.origin) return;
+  const backendOrigin = API_BASE_URL ? new URL(API_BASE_URL, window.location.origin).origin : null;
+  if (event.origin !== window.location.origin && event.origin !== backendOrigin) return;
 
   if (event.data && event.data.type === 'YOUTUBE_AUTH_SUCCESS') {
     const authData = event.data.data;
-    alert(`Successfully authorized channel: ${authData.channelName}`);
+    showToast(`Successfully authorized channel: ${authData.channelName}`, 'success');
     authModal.classList.add('hidden');
     
     loadConnectedChannels().then(() => {
@@ -1158,36 +1646,58 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
   saveClipBtn.disabled = true;
 
   const labelSpan = saveClipBtn.querySelector('span');
-  if (labelSpan) labelSpan.textContent = 'Uploading Clip...';
+  if (labelSpan) labelSpan.textContent = 'Uploading to YouTube...';
 
   try {
     const payload = {
+      jobId: activeClipJobId || undefined,
       v: activePlayer.currentVideoId,
       start: clipData.startTime,
       end: clipData.endTime,
       title: clipData.title,
       description: clipData.description,
-      playlistId: playlistId || undefined,
-      channelId: channelId
+      playlistId: (playlistId && playlistId !== 'none') ? playlistId : undefined,
+      channelId: channelId,
+      privacyStatus: 'private' // Safety default
     };
 
-    const res = await fetch('/api/upload-youtube', {
+    const res = await fetch(apiUrl('/api/upload-youtube'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      credentials: 'include'
     });
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      throw new Error(errData.error || 'Server failed to upload video.');
+      const uploadErr = new Error(errData.message || errData.error || 'Server failed to upload video.');
+      uploadErr.code = errData.error;
+      uploadErr.details = errData.details || null;
+      throw uploadErr;
     }
 
     const data = await res.json();
-    alert(`Successfully uploaded to YouTube!\nVideo Link: ${data.youtubeUrl}`);
+    let successMsg = `Successfully uploaded to YouTube!<br><a href="${data.youtubeUrl}" target="_blank" style="color:var(--color-orange);text-decoration:underline;font-weight:600;">View on YouTube</a>`;
+    if (data.playlistUrl) {
+      successMsg += ` &bull; <a href="${data.playlistUrl}" target="_blank" style="color:var(--color-blue);text-decoration:underline;font-weight:600;">Open playlist</a>`;
+    }
+    showToast(successMsg, 'success', 10000);
+
+    // Refresh dashboard history logs
+    loadUploadLogs();
 
   } catch (err) {
     console.error('YouTube upload failed:', err);
-    alert(`YouTube Upload Error: ${err.message}`);
+    if (err.code === 'CHANNEL_RECONNECT_REQUIRED' || (err.message && err.message.toLowerCase().includes('reconnect'))) {
+      showToast(
+        `YouTube token expired: ${err.message}<br><button type="button" class="btn btn-xs btn-primary" style="margin-top:6px;" onclick="document.getElementById('auth-modal').classList.remove('hidden')">Reconnect Channel</button>`,
+        'error',
+        12000,
+        err.details
+      );
+    } else {
+      showToast(`YouTube Upload Error: ${err.message}`, 'error', 8000, err.details);
+    }
   } finally {
     saveClipBtn.classList.remove('loading');
     saveClipBtn.disabled = false;
@@ -1195,11 +1705,32 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
 
     uploadChannelSelect.value = 'none';
     playlistGroup.classList.add('hidden');
+    const ackGroup = document.getElementById('copyright-ack-group');
+    if (ackGroup) ackGroup.classList.add('hidden');
     if (labelSpan) labelSpan.textContent = 'Save Clip to Library';
   }
 }
 
-// Handle triggering local clip download from Vite backend
+// Active Job State for Progressive Delivery
+let activeClipJobId = null;
+let clipPollInterval = null;
+
+async function cancelActiveClipJob() {
+  if (clipPollInterval) {
+    clearInterval(clipPollInterval);
+    clipPollInterval = null;
+  }
+  if (activeClipJobId) {
+    try {
+      await fetch(apiUrl(`/api/clips/${activeClipJobId}`), { method: 'DELETE', credentials: 'include' });
+    } catch (e) { /* ignore */ }
+    activeClipJobId = null;
+  }
+  const progressPanel = document.getElementById('clip-progress-panel');
+  if (progressPanel) progressPanel.classList.add('hidden');
+}
+
+// Handle triggering local clip download from Vite backend (Asynchronous Job Model with Fallback)
 async function downloadClip(videoId, start, end, title, button) {
   if (!videoId) return;
 
@@ -1209,33 +1740,291 @@ async function downloadClip(videoId, start, end, title, button) {
 
   const textSpan = button.querySelector('span');
   if (textSpan) {
-    textSpan.textContent = 'Downloading...';
+    textSpan.textContent = 'Processing...';
+  }
+
+  const progressPanel = document.getElementById('clip-progress-panel');
+  const stageText = document.getElementById('clip-progress-stage-text');
+  const barFill = document.getElementById('clip-progress-bar-fill');
+  const cancelBtn = document.getElementById('clip-cancel-btn');
+  const readyActions = document.getElementById('clip-ready-actions');
+  const shareBtn = document.getElementById('clip-share-btn');
+  const downloadAgainBtn = document.getElementById('clip-download-again-btn');
+  const spinner = document.getElementById('clip-progress-spinner');
+
+  if (progressPanel) {
+    progressPanel.classList.remove('hidden');
+    if (stageText) stageText.textContent = 'Initializing clipping job...';
+    if (barFill) barFill.style.width = '5%';
+    if (cancelBtn) cancelBtn.classList.remove('hidden');
+    if (readyActions) readyActions.classList.add('hidden');
+    if (spinner) spinner.classList.remove('hidden');
+  }
+
+  // Set up cancel button listener
+  if (cancelBtn) {
+    cancelBtn.onclick = async () => {
+      await cancelActiveClipJob();
+      button.classList.remove('loading');
+      button.disabled = false;
+      button.innerHTML = originalContent;
+      showToast('Clipping job cancelled.', 'info');
+    };
   }
 
   try {
-    const url = `/api/download?v=${videoId}&start=${start.toFixed(1)}&end=${end.toFixed(1)}&title=${encodeURIComponent(title)}`;
-    const response = await fetch(url);
+    // 1. Create Job via POST /api/clips
+    let jobId = null;
+    try {
+      const createRes = await fetch(apiUrl('/api/clips'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          v: videoId,
+          start: start.toFixed(1),
+          end: end.toFixed(1),
+          title: title || 'clip'
+        }),
+        credentials: 'include'
+      });
 
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || 'Server failed to compile and download clip.');
+      if (createRes.ok) {
+        const createData = await createRes.json();
+        jobId = createData.jobId;
+        activeClipJobId = jobId;
+      } else {
+        const errData = await createRes.json().catch(() => ({}));
+        // If client validation error (400), don't fallback to old endpoint, throw directly
+        if (createRes.status === 400) {
+          const err = new Error(errData.message || errData.error || 'Invalid clip parameters.');
+          err.details = errData.details || null;
+          throw err;
+        }
+      }
+    } catch (createErr) {
+      if (createErr.details || (createErr.message && createErr.message.includes('exceeds'))) {
+        throw createErr;
+      }
+      console.warn('POST /api/clips failed, attempting fallback to /api/download...', createErr);
     }
 
-    const blob = await response.blob();
-    const downloadUrl = window.URL.createObjectURL(blob);
-    
-    const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = `${title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase()}.mp4`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    
-    window.URL.revokeObjectURL(downloadUrl);
+    // Fallback to legacy GET /api/download if /api/clips not available
+    if (!jobId) {
+      if (stageText) stageText.textContent = 'Downloading directly...';
+      const fallbackUrl = apiUrl(`/api/download?v=${videoId}&start=${start.toFixed(1)}&end=${end.toFixed(1)}&title=${encodeURIComponent(title)}`);
+      const fallbackRes = await fetch(fallbackUrl, { credentials: 'include' });
+      if (!fallbackRes.ok) {
+        const errorData = await fallbackRes.json().catch(() => ({}));
+        const dlErr = new Error(errorData.message || errorData.error || 'Server failed to download clip.');
+        dlErr.details = errorData.details || null;
+        throw dlErr;
+      }
+
+      const blob = await fallbackRes.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = `${title.replace(/[^a-z0-9_-]/gi, '_').toLowerCase()}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.URL.revokeObjectURL(downloadUrl);
+
+      if (progressPanel) progressPanel.classList.add('hidden');
+      return;
+    }
+
+    // 2. Poll /api/clips/:jobId/status every 1.5s
+    await new Promise((resolve, reject) => {
+      let consecutiveFailures = 0;
+      let lastProgressTime = Date.now();
+      let lastKnownStatus = '';
+      let lastKnownProgress = -1;
+      let lastServerProgressAt = 0;
+      const INACTIVITY_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes without status/progress change
+      const MAX_CONSECUTIVE_FAILURES = 5;
+
+      clipPollInterval = setInterval(async () => {
+        try {
+          const controller = new AbortController();
+          const fetchTimeout = setTimeout(() => controller.abort(), 10000);
+          let statusRes;
+
+          try {
+            statusRes = await fetch(apiUrl(`/api/clips/${jobId}/status`), { signal: controller.signal, credentials: 'include' });
+          } catch (netErr) {
+            consecutiveFailures++;
+            console.warn(`[ClipPoll] Status network failure (${netErr.message}). Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+              clearInterval(clipPollInterval);
+              clipPollInterval = null;
+              return reject(new Error('Connection lost: 5 consecutive status requests failed or timed out.'));
+            }
+            return;
+          } finally {
+            clearTimeout(fetchTimeout);
+          }
+
+          if (!statusRes.ok) {
+            consecutiveFailures++;
+            console.warn(`[ClipPoll] Status HTTP ${statusRes.status}. Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+              clearInterval(clipPollInterval);
+              clipPollInterval = null;
+              const errData = await statusRes.json().catch(() => ({}));
+              const err = new Error(errData.message || 'Job status check failed: 5 consecutive requests failed.');
+              err.details = errData.details;
+              return reject(err);
+            }
+            return;
+          }
+
+          // Successful status response - reset consecutive network/HTTP failures
+          consecutiveFailures = 0;
+
+          const job = await statusRes.json();
+          const serverProgressAt = Number(job.lastProgressAt) || 0;
+
+          // Check if status, progress, or server lastProgressAt updated
+          const hasProgressed =
+            job.status !== lastKnownStatus ||
+            job.progress !== lastKnownProgress ||
+            (serverProgressAt > 0 && serverProgressAt > lastServerProgressAt);
+
+          if (hasProgressed) {
+            lastProgressTime = Date.now();
+            lastKnownStatus = job.status;
+            lastKnownProgress = job.progress;
+            if (serverProgressAt > lastServerProgressAt) {
+              lastServerProgressAt = serverProgressAt;
+            }
+          } else {
+            // Check for inactivity timeout (3 minutes without progress or status change)
+            if (Date.now() - lastProgressTime > INACTIVITY_TIMEOUT_MS) {
+              clearInterval(clipPollInterval);
+              clipPollInterval = null;
+              return reject(new Error('Job processing timed out: no status or progress updates for 3 minutes.'));
+            }
+          }
+
+          // Update stage text and progress bar
+          if (stageText) stageText.textContent = job.stage || 'Processing clip...';
+          if (barFill) barFill.style.width = `${Math.max(5, Math.min(100, job.progress || 10))}%`;
+
+          if (job.status === 'ready') {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            if (barFill) barFill.style.width = '100%';
+            if (stageText) stageText.textContent = 'Clip ready!';
+            if (spinner) spinner.classList.add('hidden');
+            if (cancelBtn) cancelBtn.classList.add('hidden');
+            if (readyActions) readyActions.classList.remove('hidden');
+
+            // Obtain direct signed download URL pointing directly to Railway backend (bypasses proxy for large binary stream)
+            let directDownloadUrl = apiUrl(`/api/clips/${jobId}/file`);
+            try {
+              const linkRes = await fetch(apiUrl(`/api/clips/${jobId}/file-link`), { credentials: 'include' });
+              if (linkRes.ok) {
+                const linkData = await linkRes.json();
+                if (linkData.downloadUrl) {
+                  directDownloadUrl = linkData.downloadUrl;
+                }
+              }
+            } catch (linkErr) {
+              console.warn('Could not fetch signed file link, using fallback route:', linkErr);
+            }
+
+            const downloadFilename = `${(title || 'clip').replace(/[^a-zA-Z0-9_\-\. ]/g, '_').replace(/\s+/g, '_')}_${Math.floor(start)}-${Math.ceil(end)}.mp4`;
+
+            // Function to trigger attachment download
+            const triggerFileDownload = () => {
+              const a = document.createElement('a');
+              a.href = directDownloadUrl;
+              a.download = downloadFilename;
+              document.body.appendChild(a);
+              a.click();
+              document.body.removeChild(a);
+            };
+
+            // Wire up "Download again" button
+            if (downloadAgainBtn) {
+              downloadAgainBtn.onclick = () => triggerFileDownload();
+            }
+
+            // Check if Web Share API with File support is available (e.g. iPhone / Safari)
+            let canShareFile = false;
+            try {
+              if (navigator.canShare && typeof File !== 'undefined') {
+                const probeFile = new File([''], 'test.mp4', { type: 'video/mp4' });
+                canShareFile = Boolean(navigator.canShare({ files: [probeFile] }));
+              }
+            } catch (e) {
+              canShareFile = false;
+            }
+
+            if (canShareFile && shareBtn) {
+              shareBtn.classList.remove('hidden');
+              shareBtn.onclick = async () => {
+                try {
+                  shareBtn.disabled = true;
+                  const btnSpan = shareBtn.querySelector('span');
+                  if (btnSpan) btnSpan.textContent = 'Saving...';
+                  // Fetch binary directly from Railway via signed URL without proxy or cookie dependency
+                  const fileRes = await fetch(directDownloadUrl);
+                  const blob = await fileRes.blob();
+                  const fileObj = new File([blob], downloadFilename, { type: 'video/mp4' });
+                  await navigator.share({
+                    files: [fileObj],
+                    title: title || 'Clip'
+                  });
+                  showToast('Saved clip successfully!', 'success');
+                } catch (shareErr) {
+                  if (shareErr.name !== 'AbortError') {
+                    console.warn('Web Share failed, downloading file instead:', shareErr);
+                    triggerFileDownload();
+                  }
+                } finally {
+                  shareBtn.disabled = false;
+                  const btnSpan = shareBtn.querySelector('span');
+                  if (btnSpan) btnSpan.textContent = 'Save to Photos';
+                }
+              };
+            } else {
+              // Desktop & Android: Trigger automatic download immediately
+              triggerFileDownload();
+            }
+
+            showToast('Clip ready and downloading!', 'success');
+            resolve();
+          } else if (job.status === 'failed') {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            if (progressPanel) progressPanel.classList.add('hidden');
+            const err = new Error(job.error || 'Video clipping failed.');
+            err.details = job.details;
+            reject(err);
+          } else if (job.status === 'cancelled') {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            if (progressPanel) progressPanel.classList.add('hidden');
+            resolve();
+          }
+        } catch (pollErr) {
+          consecutiveFailures++;
+          console.warn(`[ClipPoll] Unexpected polling exception (${pollErr.message}). Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            reject(pollErr);
+          }
+        }
+      }, 1500);
+    });
 
   } catch (err) {
     console.error('Download failed:', err);
-    alert(`Download Error: ${err.message}`);
+    if (progressPanel) progressPanel.classList.add('hidden');
+    showToast(`Download Error: ${err.message}`, 'error', 8000, err.details);
   } finally {
     button.classList.remove('loading');
     button.disabled = false;

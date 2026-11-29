@@ -21,10 +21,24 @@ export function loadYouTubeAPI() {
     const firstScriptTag = document.getElementsByTagName('script')[0];
     firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
 
+    tag.onerror = () => {
+      apiLoaded = false;
+      const error = new Error('Failed to load YouTube iframe API. Check your network or ad-blocker.');
+      const cbs = [...apiCallbacks];
+      apiCallbacks = [];
+      cbs.forEach((cb) => {
+        if (typeof cb === 'function') {
+          // Resolve with null so caller can handle gracefully
+          cb(null);
+        }
+      });
+    };
+
     // Global callback required by YouTube script
     window.onYouTubeIframeAPIReady = () => {
-      apiCallbacks.forEach((cb) => cb(window.YT));
+      const cbs = [...apiCallbacks];
       apiCallbacks = [];
+      cbs.forEach((cb) => cb(window.YT));
     };
   });
 }
@@ -84,6 +98,11 @@ export class ClipPlayer {
   async init(videoId) {
     this.currentVideoId = videoId;
     const YT = await loadYouTubeAPI();
+    if (!YT || !YT.Player) {
+      const err = new Error('YouTube Player API unavailable. Check internet connection or ad-blocker.');
+      this.onErrorCb(err);
+      return;
+    }
     
     return new Promise((resolve) => {
       // If player already exists, load video instead of re-instantiating

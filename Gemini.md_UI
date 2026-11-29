@@ -1,56 +1,738 @@
-# ClapClip - Premium YouTube Clipper App
+# YouTube Clipper Platform - Complete Product Requirements
 
-ClapClip is a highly responsive, modern, and beautiful single-page web application that lets you load YouTube videos, visually clip custom segments, loop them, catalog them locally, and share interactive clips via URLs.
+You are a Senior Software Architect, Senior Python Engineer, DevOps Engineer, and Product Designer.
 
----
+Build a production-ready YouTube Clipper Platform from scratch.
 
-## 🎨 Visual Design & Theme
+The application must be fully functional, scalable, secure, cross-platform, and deployable on Windows, Linux, macOS, and Docker.
 
-The app features a state-of-the-art **glassmorphic dark-theme** aesthetic built with vanilla CSS.
-- **Deep Slate Canvas**: Radial glow backdrop (`#060913` transitioning to deep indigos).
-- **Glass Card Containers**: semi-transparent cards with frosted borders (`backdrop-filter: blur(16px)`).
-- **Vibrant Accents**: Indigo (`#6366f1`) and Neon Purple (`#a855f7`) gradients highlighting active areas.
-- **Micro-interactions**: Subtle hover elevations, active compression transitions, smooth copy success alerts, and animations.
+Do not generate placeholders, mock code, TODO comments, or incomplete implementations.
+
+Provide complete working code phase by phase.
 
 ---
 
-## 🚀 Key Features
+# Project Goal
 
-1. **Flexible YouTube Parser**: Extract 11-digit YouTube video IDs automatically from standard watch URLs, share links (`youtu.be`), embed links, or Shorts URLs.
-2. **Official YouTube Player Iframe API Integration**: Responsive player embedding supporting status monitoring (playing, paused, buffering) and custom timelines.
-3. **Double-Handle Range Selection**: Interactive dual-handle timeline sliders paired with numeric input controls to adjust the start and end of clips down to $0.1$ second precision.
-4. **Instant Clipping & Looping**: Custom interval loops that immediately repeat the clip segment when it hits the end boundary.
-5. **Local Library Persistence**: Save metadata (title, tags, description, timestamps, and thumbnail) into the browser's `localStorage` to manage clips across page sessions.
-6. **Smart Query Parameter Sharing**: Generate instant share URLs with query parameters (`?v=ID&start=X&end=Y&title=TITLE`) to launch the exact video segment on load.
+Create a web-based YouTube Clipper Platform where an administrator can:
 
----
+1. Connect multiple YouTube channels.
+2. Paste a YouTube video URL.
+3. Select start and end timestamps.
+4. Preview the clip.
+5. Generate a trimmed clip.
+6. Automatically upload the clip.
+7. Automatically assign the clip to a selected playlist.
+8. Manage all uploads from a centralized dashboard.
 
-## 📂 Architecture & Files
-
-The project contains the following file structures:
-
-- **[index.html](file:///c:/mama%201st%20project/index.html)**: Main skeleton structured with semantic HTML5 elements. Contains player grid, saved cards panel, and the interactive clipboard share modal.
-- **[package.json](file:///c:/mama%201st%20project/package.json)**: Node scripts configuration utilizing Vite dev tools.
-- **[src/style.css](file:///c:/mama%201st%20project/src/style.css)**: Vanilla CSS file containing variable tokens, custom ranges, scrollbars, responsive rules, and keyframes.
-- **[src/player.js](file:///c:/mama%201st%20project/src/player.js)**: Handles loading the official YouTube API script, URL matches, and active playback intervals to trigger boundary loops.
-- **[src/storage.js](file:///c:/mama%201st%20project/src/storage.js)**: Performs database reading, writing, and deletion tasks on browser storage.
-- **[src/main.js](file:///c:/mama%201st%20project/src/main.js)**: Coordinates app state, DOM event listeners, slider sync math, sharing modals, and URL parsing.
+The entire workflow must be automated.
 
 ---
 
-## ⚡ Setup & Run Instructions
+# Core Workflow
 
-To run the application locally on your computer:
+Admin Login
+↓
+Select Channel
+↓
+Paste YouTube URL
+↓
+Choose Start Time
+↓
+Choose End Time
+↓
+Fetch Video Metadata
+↓
+Generate Clip
+↓
+Preview Clip
+↓
+Approve Upload
+↓
+Upload To Selected Channel
+↓
+Assign To Playlist
+↓
+Generate Logs
+↓
+Store History
 
-1. **Install Dev Server Dependencies**:
-   ```bash
-   npm install
-   ```
+---
 
-2. **Start the Development Server**:
-   ```bash
-   npm run dev
-   ```
+# Technology Stack
 
-3. **Open in Browser**:
-   Open the address provided by Vite in your terminal (typically `http://localhost:5173`).
+Backend
+
+* Python 3.12+
+* FastAPI
+* SQLAlchemy
+* Alembic
+* Pydantic
+* Celery
+* Redis
+* PostgreSQL (Production)
+* SQLite (Development)
+
+Frontend
+
+* React
+* Vite
+* TypeScript
+* TailwindCSS
+
+Video Processing
+
+* yt-dlp
+* FFmpeg
+* ffprobe
+
+Authentication
+
+* JWT
+* Google OAuth 2.0
+
+Deployment
+
+* Docker
+* Docker Compose
+
+---
+
+# Cross Platform Requirements
+
+Must run on:
+
+* Windows 10/11
+* Ubuntu Linux
+* Debian Linux
+* macOS Intel
+* macOS Apple Silicon
+* Docker Containers
+* VPS Servers
+
+Use OS-independent paths.
+
+Use pathlib.
+
+Auto-detect FFmpeg.
+
+Auto-detect ffprobe.
+
+Display dependency health status.
+
+---
+
+# Authentication System
+
+Admin Authentication
+
+Features:
+
+* Secure login
+* Password hashing
+* JWT access tokens
+* Refresh tokens
+* Session management
+* Logout
+* Password reset
+
+Future-ready architecture for:
+
+* Multiple users
+* Teams
+* Roles
+* Permissions
+
+---
+
+# YouTube Channel Management
+
+Allow unlimited channels.
+
+Store:
+
+* Channel Name
+* Channel ID
+* OAuth Tokens
+* Refresh Tokens
+* Connected Date
+
+Features:
+
+* Add channel
+* Reconnect channel
+* Remove channel
+* Refresh token
+* Verify channel status
+
+Display:
+
+* Connected
+* Expired
+* Needs Re-authentication
+
+---
+
+# Playlist Management
+
+Automatically fetch playlists.
+
+Store:
+
+* Playlist Name
+* Playlist ID
+* Channel ID
+
+Features:
+
+* Search playlists
+* Refresh playlists
+* Select default playlist
+* Create playlist from UI
+* Sync playlists
+
+---
+
+# Video Metadata System
+
+After URL submission fetch:
+
+* Title
+* Description
+* Channel
+* Duration
+* Upload Date
+* Views
+* Thumbnail
+* Category
+
+Display before clipping.
+
+---
+
+# Clip Creator
+
+Inputs:
+
+* YouTube URL
+* Start Time
+* End Time
+* Channel
+* Playlist
+
+Validation:
+
+* Valid URL
+* End > Start
+* Video exists
+* Channel selected
+* Playlist selected
+
+Display estimated clip duration.
+
+---
+
+# Download Engine
+
+Use yt-dlp.
+
+Features:
+
+* Best quality download
+* Progress tracking
+* Download speed
+* ETA
+* Retry support
+* Resume support
+
+Store source videos temporarily.
+
+---
+
+# Video Processing Engine
+
+Use FFmpeg.
+
+Features:
+
+* Fast trim
+* Accurate trim
+* Audio preservation
+* Quality preservation
+* MP4 output
+* Progress tracking
+
+Support:
+
+* Large files
+* Long videos
+* Shorts
+* Landscape videos
+
+Generate:
+
+* Resolution
+* Bitrate
+* Duration
+* File size
+
+---
+
+# Clip Preview System
+
+Before upload:
+
+Show:
+
+* Video player
+* Thumbnail
+* Resolution
+* File size
+* Duration
+
+Actions:
+
+* Approve upload
+* Re-trim
+* Delete clip
+
+---
+
+# Thumbnail Management
+
+Support:
+
+* Custom thumbnail upload
+* Auto-generated thumbnail
+* Frame extraction thumbnail
+
+Preview thumbnail.
+
+Upload thumbnail to YouTube.
+
+---
+
+# Upload Engine
+
+Use YouTube Data API.
+
+Features:
+
+* Upload progress
+* Retry uploads
+* Resume uploads
+* Failure recovery
+
+After upload:
+
+Automatically add video to selected playlist.
+
+Store:
+
+* Video ID
+* Upload URL
+* Upload status
+
+---
+
+# Upload Templates
+
+Support channel presets.
+
+Title Template
+
+Example:
+
+{original_title} #shorts
+
+Description Template
+
+Example:
+
+Subscribe for more clips.
+
+Tags Template
+
+Example:
+
+motivation, podcast, clips
+
+Apply automatically.
+
+---
+
+# Scheduling System
+
+Support:
+
+* Upload now
+* Schedule upload
+
+Allow:
+
+* Date
+* Time
+* Timezone
+
+Background worker executes upload automatically.
+
+---
+
+# Duplicate Detection
+
+Prevent duplicates.
+
+Check:
+
+* URL
+* Start Time
+* End Time
+* Channel
+
+Warn before processing.
+
+Allow override.
+
+---
+
+# Background Processing
+
+Use Celery + Redis.
+
+Workflow:
+
+Create Job
+↓
+Queue
+↓
+Download
+↓
+Trim
+↓
+Preview Ready
+↓
+Upload
+↓
+Playlist Assignment
+↓
+Complete
+
+No blocking API calls.
+
+---
+
+# Queue Management
+
+Admin can:
+
+* Pause job
+* Resume job
+* Retry job
+* Cancel job
+* Reorder queue
+
+---
+
+# Job Recovery
+
+If application restarts:
+
+* Recover active jobs
+* Recover uploads
+* Recover queues
+
+Persist state in database.
+
+---
+
+# Dashboard
+
+Show:
+
+* Active Jobs
+* Scheduled Jobs
+* Failed Jobs
+* Completed Jobs
+
+Statistics:
+
+* Total Clips
+* Total Uploads
+* Total Channels
+* Processing Time
+* Storage Usage
+
+Real-time updates.
+
+---
+
+# Job History
+
+Store:
+
+* URL
+* Channel
+* Playlist
+* Duration
+* Upload Link
+* Status
+* Created Date
+
+Searchable and filterable.
+
+---
+
+# Logs System
+
+Store:
+
+* Download Logs
+* FFmpeg Logs
+* Upload Logs
+* OAuth Logs
+* Error Logs
+
+View logs in UI.
+
+Download logs as file.
+
+---
+
+# Notifications
+
+Support:
+
+* Email
+* Discord Webhooks
+* Telegram Bot
+
+Notify when:
+
+* Upload completes
+* Upload fails
+* OAuth expires
+* Queue error occurs
+
+---
+
+# Storage Management
+
+Dashboard must show:
+
+* Download folder size
+* Clip folder size
+* Total storage
+
+Features:
+
+* Manual cleanup
+* Auto cleanup
+* Retention policy
+
+Auto-delete temporary files.
+
+---
+
+# Health Monitoring
+
+System Health Page
+
+Display:
+
+* Database Status
+* Redis Status
+* FFmpeg Status
+* ffprobe Status
+* YouTube API Status
+
+Show warnings and recommendations.
+
+---
+
+# API Requirements
+
+Build REST APIs for:
+
+* Authentication
+* Channels
+* Playlists
+* Jobs
+* Uploads
+* Logs
+* Settings
+* Notifications
+
+Use:
+
+* OpenAPI
+* Swagger UI
+
+Provide examples.
+
+---
+
+# Database Design
+
+Generate complete schema.
+
+Include:
+
+* Users
+* Channels
+* Playlists
+* Jobs
+* Uploads
+* Logs
+* Notifications
+* Settings
+
+Generate migrations.
+
+---
+
+# Security Requirements
+
+Implement:
+
+* Password hashing
+* JWT authentication
+* CSRF protection
+* Input validation
+* Rate limiting
+* Secret management
+* Secure OAuth storage
+
+No hardcoded secrets.
+
+Use environment variables.
+
+---
+
+# Performance Requirements
+
+Optimize for:
+
+* Large videos
+* Long videos
+* Concurrent jobs
+* Multiple channels
+
+Support:
+
+* Multiple uploads simultaneously
+* Multiple downloads simultaneously
+
+---
+
+# File Structure
+
+Generate a professional production-grade structure.
+
+Separate:
+
+* API
+* Services
+* Repositories
+* Models
+* Workers
+* Utilities
+* Frontend
+
+Follow clean architecture.
+
+---
+
+# Testing
+
+Generate:
+
+* Unit tests
+* Integration tests
+* API tests
+
+Provide testing instructions.
+
+---
+
+# DevOps
+
+Generate:
+
+* Dockerfile
+* Docker Compose
+* Environment templates
+* Production deployment guide
+
+Support:
+
+* Local deployment
+* VPS deployment
+* Docker deployment
+
+---
+
+# Bonus Features
+
+Implement:
+
+* Channel presets
+* Bulk clip creation
+* Bulk upload queue
+* Upload drafts
+* Video watermark support
+* Intro/outro insertion
+* Auto-generated filenames
+* Export job history
+* Import/export settings
+* Keyboard shortcuts
+* Dark mode
+* Responsive UI
+
+---
+
+# Deliverables
+
+Generate in phases:
+
+Phase 1:
+Architecture and Database Design
+
+Phase 2:
+Backend Foundation
+
+Phase 3:
+OAuth and Channel Management
+
+Phase 4:
+Download Engine
+
+Phase 5:
+FFmpeg Processing Engine
+
+Phase 6:
+Upload Engine
+
+Phase 7:
+Queue and Workers
+
+Phase 8:
+Frontend
+
+Phase 9:
+Dashboard
+
+Phase 10:
+Testing
+
+Phase 11:
+Docker and Deployment
+
+Phase 12:
+Production Hardening
+
+For every phase provide complete code, configuration files, setup instructions, and explanations.
+
+Never skip implementation details.
+
+The final result must be a fully working production-ready YouTube Clipper Platform.
+ 

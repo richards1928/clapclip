@@ -1,0 +1,1117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Concept 1: Apple Studio Pro - ClapClip Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-canvas: #FAFAF7;
+      --bg-surface: #FFFFFF;
+      --bg-surface-elevated: #FFFFFF;
+      --bg-subtle: #F3F3EE;
+      --bg-muted: #EAEAEE;
+      
+      --color-charcoal: #20242C;
+      --color-text-secondary: #5E6573;
+      --color-text-muted: #8E95A5;
+      
+      --color-orange: #FF6B35;
+      --color-orange-subtle: #FFF0EB;
+      --color-orange-border: #FFD4C2;
+      
+      --color-blue: #4169E1;
+      --color-blue-subtle: #EFF3FD;
+      --color-blue-border: #C8D7FA;
+      
+      --color-yellow: #FFD447;
+      --color-yellow-subtle: #FFF9E6;
+      
+      --color-mint: #42CBA5;
+      --color-mint-subtle: #EBF9F5;
+      --color-mint-border: #B7EDDF;
+      
+      --border-light: #EBEBE6;
+      --border-medium: #DCDCD4;
+      --border-strong: #C4C4B8;
+      
+      --shadow-sm: 0 1px 3px rgba(32, 36, 44, 0.04), 0 1px 2px rgba(32, 36, 44, 0.02);
+      --shadow-md: 0 4px 16px rgba(32, 36, 44, 0.05), 0 2px 4px rgba(32, 36, 44, 0.03);
+      --shadow-lg: 0 12px 32px rgba(32, 36, 44, 0.07), 0 4px 8px rgba(32, 36, 44, 0.03);
+      
+      --radius-sm: 8px;
+      --radius-md: 14px;
+      --radius-lg: 20px;
+      --radius-xl: 28px;
+      
+      --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+    
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    
+    body {
+      background: var(--bg-canvas);
+      color: var(--color-charcoal);
+      font-family: var(--font-sans);
+      min-height: 100vh;
+      padding: 16px 24px;
+      -webkit-font-smoothing: antialiased;
+    }
+    
+    .app-shell {
+      max-width: 1560px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    /* Studio Header */
+    .header {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-lg);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: var(--shadow-sm);
+    }
+    
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    
+    .brand-icon {
+      width: 36px;
+      height: 36px;
+      background: linear-gradient(135deg, var(--color-orange), #FF8552);
+      border-radius: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      box-shadow: 0 3px 10px rgba(255, 107, 53, 0.35);
+    }
+    
+    .brand-title {
+      font-size: 1.15rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      color: var(--color-charcoal);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    
+    .brand-pill {
+      font-size: 0.65rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      background: var(--color-blue-subtle);
+      color: var(--color-blue);
+      border: 1px solid var(--color-blue-border);
+      padding: 3px 8px;
+      border-radius: 20px;
+    }
+    
+    .nav-tabs {
+      display: flex;
+      background: var(--bg-subtle);
+      padding: 4px;
+      border-radius: var(--radius-md);
+      gap: 4px;
+      border: 1px solid var(--border-light);
+    }
+    
+    .nav-tab {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 18px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      transition: all 0.15s ease;
+    }
+    
+    .nav-tab.active {
+      background: var(--bg-surface);
+      color: var(--color-charcoal);
+      box-shadow: var(--shadow-sm);
+    }
+    
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    
+    .status-badge {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--color-charcoal);
+      background: var(--color-mint-subtle);
+      border: 1px solid var(--color-mint-border);
+      padding: 6px 12px;
+      border-radius: 20px;
+    }
+    
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      background: var(--color-mint);
+      border-radius: 50%;
+      box-shadow: 0 0 0 2px rgba(66, 203, 165, 0.25);
+    }
+    
+    /* Main Layout Grid */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: 1fr 420px;
+      gap: 18px;
+      align-items: start;
+    }
+    
+    /* Left: Master Stage */
+    .stage-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    /* Search Bar */
+    .search-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-lg);
+      padding: 8px 10px 8px 18px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: var(--shadow-sm);
+    }
+    
+    .search-icon {
+      color: var(--color-text-muted);
+    }
+    
+    .search-input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-family: var(--font-sans);
+      font-size: 0.95rem;
+      color: var(--color-charcoal);
+      background: transparent;
+    }
+    
+    .search-input::placeholder {
+      color: var(--color-text-muted);
+    }
+    
+    .btn-load {
+      background: var(--color-orange);
+      color: white;
+      border: none;
+      padding: 10px 22px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: 0 2px 8px rgba(255, 107, 53, 0.3);
+      transition: all 0.15s ease;
+    }
+    
+    .btn-load:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(255, 107, 53, 0.4);
+    }
+    
+    /* Video Canvas Card */
+    .player-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-xl);
+      padding: 16px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    
+    .video-viewport {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #121418;
+      border-radius: var(--radius-lg);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+    
+    .video-mock-bg {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 60% 40%, rgba(65, 105, 225, 0.3), transparent 60%),
+                  radial-gradient(circle at 20% 70%, rgba(255, 107, 53, 0.25), transparent 50%),
+                  linear-gradient(180deg, #181B22 0%, #0F1115 100%);
+    }
+    
+    .video-center-controls {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      color: white;
+    }
+    
+    .center-play-circle {
+      width: 64px;
+      height: 64px;
+      background: rgba(255, 255, 255, 0.15);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    
+    .center-play-circle:hover {
+      transform: scale(1.08);
+      background: rgba(255, 255, 255, 0.25);
+    }
+    
+    .video-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 4px 0 4px;
+    }
+    
+    .video-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    
+    .video-title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+    }
+    
+    .channel-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-light);
+      padding: 3px 10px;
+      border-radius: 14px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--color-text-secondary);
+    }
+    
+    .duration-chip {
+      background: var(--color-yellow-subtle);
+      color: #946800;
+      border: 1px solid #FFE082;
+      padding: 4px 10px;
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    
+    /* Precision Timeline Stage */
+    .timeline-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-xl);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    
+    .timeline-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .timeline-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    
+    .timeline-heading {
+      font-size: 0.92rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--color-charcoal);
+    }
+    
+    .range-readout {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      color: var(--color-text-secondary);
+      background: var(--bg-subtle);
+      padding: 4px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-light);
+    }
+    
+    .range-highlight {
+      color: var(--color-orange);
+      font-weight: 700;
+    }
+    
+    /* Interactive Ruler Scrubber */
+    .scrubber-track {
+      position: relative;
+      height: 72px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-medium);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+    }
+    
+    /* Ruler Marks */
+    .ruler-ticks {
+      position: absolute;
+      inset: 0;
+      background-image: repeating-linear-gradient(
+        to right,
+        transparent,
+        transparent 19px,
+        var(--border-medium) 20px
+      );
+      opacity: 0.6;
+    }
+    
+    /* Selected Range Box */
+    .selected-range {
+      position: absolute;
+      left: 18%;
+      width: 52%;
+      height: 100%;
+      background: rgba(255, 107, 53, 0.12);
+      border-top: 2px solid var(--color-orange);
+      border-bottom: 2px solid var(--color-orange);
+      box-shadow: 0 0 16px rgba(255, 107, 53, 0.15);
+    }
+    
+    .handle-start, .handle-end {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 14px;
+      background: var(--color-orange);
+      cursor: ew-resize;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 6px rgba(255, 107, 53, 0.4);
+    }
+    
+    .handle-start {
+      left: 18%;
+      border-top-left-radius: 6px;
+      border-bottom-left-radius: 6px;
+    }
+    
+    .handle-end {
+      left: calc(70% - 14px);
+      border-top-right-radius: 6px;
+      border-bottom-right-radius: 6px;
+    }
+    
+    .handle-grip {
+      width: 2px;
+      height: 20px;
+      background: white;
+      border-radius: 1px;
+    }
+    
+    /* Playhead */
+    .playhead-needle {
+      position: absolute;
+      left: 36%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--color-blue);
+      z-index: 5;
+    }
+    
+    .playhead-cap {
+      position: absolute;
+      top: 0;
+      left: -6px;
+      width: 14px;
+      height: 14px;
+      background: var(--color-blue);
+      clip-path: polygon(50% 100%, 0 0, 100% 0);
+    }
+    
+    /* Boundary Cards Grid */
+    .boundary-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    
+    .boundary-card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    
+    .boundary-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .boundary-label {
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--color-text-secondary);
+    }
+    
+    .btn-capture {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-medium);
+      color: var(--color-blue);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+    
+    .btn-capture:hover {
+      background: var(--color-blue-subtle);
+      border-color: var(--color-blue);
+    }
+    
+    .boundary-input-box {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-medium);
+      padding: 6px 12px;
+      border-radius: 10px;
+    }
+    
+    .boundary-num {
+      font-family: var(--font-mono);
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+      border: none;
+      outline: none;
+      width: 80px;
+      background: transparent;
+    }
+    
+    .boundary-unit {
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--color-text-muted);
+    }
+    
+    .nudge-group {
+      display: flex;
+      gap: 6px;
+    }
+    
+    .nudge-pill {
+      flex: 1;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: 6px;
+      padding: 5px 0;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--color-charcoal);
+      cursor: pointer;
+      transition: all 0.1s ease;
+    }
+    
+    .nudge-pill:hover {
+      background: var(--bg-canvas);
+      border-color: var(--border-strong);
+    }
+    
+    /* Playback Action Strip */
+    .playback-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 6px;
+    }
+    
+    .strip-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1;
+    }
+    
+    .btn-preview {
+      background: var(--color-blue-subtle);
+      color: var(--color-blue);
+      border: 1px solid var(--color-blue-border);
+      padding: 10px 20px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: all 0.15s ease;
+    }
+    
+    .btn-preview:hover {
+      background: #E4ECFD;
+    }
+    
+    .btn-download-hero {
+      background: linear-gradient(135deg, var(--color-orange), #F25822);
+      color: white;
+      border: none;
+      padding: 10px 24px;
+      border-radius: 12px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 0 4px 14px rgba(255, 107, 53, 0.35);
+      transition: all 0.15s ease;
+    }
+    
+    .btn-download-hero:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 18px rgba(255, 107, 53, 0.45);
+    }
+    
+    .loop-toggle-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--color-charcoal);
+    }
+    
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      background: var(--color-mint);
+      border-radius: 20px;
+      cursor: pointer;
+    }
+    
+    .switch-knob {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 18px;
+      height: 18px;
+      background: white;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+    }
+    
+    /* Right Column: Inspector & Media Bin */
+    .sidebar-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    /* Save Card */
+    .save-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-xl);
+      padding: 20px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    
+    .card-title {
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: var(--color-charcoal);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .form-item {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    
+    .form-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--color-text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    
+    .form-control {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-medium);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-family: var(--font-sans);
+      font-size: 0.88rem;
+      color: var(--color-charcoal);
+      outline: none;
+      transition: all 0.15s ease;
+    }
+    
+    .form-control:focus {
+      background: var(--bg-surface);
+      border-color: var(--color-blue);
+      box-shadow: 0 0 0 3px rgba(65, 105, 225, 0.12);
+    }
+    
+    .privacy-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--color-mint-subtle);
+      border: 1px solid var(--color-mint-border);
+      color: #17654E;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 8px;
+    }
+    
+    .btn-save-bin {
+      background: var(--color-charcoal);
+      color: white;
+      border: none;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 2px 8px rgba(32, 36, 44, 0.15);
+      transition: all 0.15s ease;
+    }
+    
+    .btn-save-bin:hover {
+      background: #14171E;
+      transform: translateY(-1px);
+    }
+    
+    /* Media Bin Card */
+    .bin-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-xl);
+      padding: 20px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    
+    .bin-search {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-family: var(--font-sans);
+      font-size: 0.82rem;
+      outline: none;
+    }
+    
+    .clip-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: 280px;
+      overflow-y: auto;
+    }
+    
+    .clip-item {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: all 0.15s ease;
+      cursor: pointer;
+    }
+    
+    .clip-item:hover {
+      background: white;
+      border-color: var(--color-blue);
+      box-shadow: var(--shadow-sm);
+      transform: translateX(2px);
+    }
+    
+    .clip-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    
+    .clip-name {
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+    }
+    
+    .clip-tags {
+      display: flex;
+      gap: 4px;
+    }
+    
+    .tag-pill {
+      font-size: 0.68rem;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: white;
+      border: 1px solid var(--border-medium);
+      color: var(--color-text-secondary);
+    }
+    
+    .clip-time {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--color-orange);
+      background: var(--color-orange-subtle);
+      padding: 3px 6px;
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3" fill="currentColor"></polygon>
+          </svg>
+        </div>
+        <div class="brand-title">
+          CLAPCLIP
+          <span class="brand-pill">Studio Pro</span>
+        </div>
+      </div>
+      
+      <nav class="nav-tabs">
+        <button class="nav-tab active">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>
+          Video Clipper
+        </button>
+        <button class="nav-tab">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line><line x1="15" y1="3" x2="15" y2="21"></line></svg>
+          YouTube Dashboard
+        </button>
+      </nav>
+      
+      <div class="header-actions">
+        <div class="status-badge">
+          <span class="status-dot"></span>
+          <span>Studio Active</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Workspace Grid -->
+    <main class="workspace-grid">
+      <!-- Left Column: Master Stage -->
+      <section class="stage-column">
+        <!-- Search Bar -->
+        <div class="search-card">
+          <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" class="search-input" value="https://www.youtube.com/watch?v=5qap5aO4i9A" placeholder="Paste YouTube Video URL...">
+          <button class="btn-load">
+            <span>Load Video</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+
+        <!-- Video Player Card -->
+        <div class="player-card">
+          <div class="video-viewport">
+            <div class="video-mock-bg"></div>
+            <div class="video-center-controls">
+              <div class="center-play-circle">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+              </div>
+              <span style="font-weight: 600; font-size: 0.9rem; letter-spacing: 0.02em;">Lofi Hip Hop Radio — 24/7 Beats to Relax/Study to</span>
+            </div>
+          </div>
+          
+          <div class="video-bar">
+            <div class="video-meta">
+              <h2 class="video-title">Lofi Hip Hop Radio — Beats to Relax/Study to</h2>
+              <span class="channel-chip">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 11.75a29 29 0 0 0 .46 5.33A2.78 2.78 0 0 0 3.4 19c1.72.46 8.6.46 8.6.46s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2 29 29 0 0 0 .46-5.25 29 29 0 0 0-.46-5.33z"></path></svg>
+                Lofi Girl
+              </span>
+            </div>
+            <div class="duration-chip">Clip Duration: 33.4s</div>
+          </div>
+        </div>
+
+        <!-- Precision Timeline Card -->
+        <div class="timeline-card">
+          <div class="timeline-header">
+            <div class="timeline-title-row">
+              <span class="timeline-heading">Precision Scrubber</span>
+              <span class="range-readout">00:12.4 <span style="color:var(--color-text-muted)">→</span> <span class="range-highlight">00:45.8</span></span>
+            </div>
+            <span style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--color-text-muted);">Total: 03:45.0</span>
+          </div>
+
+          <!-- Ruler Scrubber Track -->
+          <div class="scrubber-track">
+            <div class="ruler-ticks"></div>
+            <!-- Highlight Box -->
+            <div class="selected-range"></div>
+            <!-- Handles -->
+            <div class="handle-start"><div class="handle-grip"></div></div>
+            <div class="handle-end"><div class="handle-grip"></div></div>
+            <!-- Playhead -->
+            <div class="playhead-needle"><div class="playhead-cap"></div></div>
+          </div>
+
+          <!-- Boundary Numeric Adjustment Grid -->
+          <div class="boundary-grid">
+            <div class="boundary-card">
+              <div class="boundary-head">
+                <span class="boundary-label">Start Marker</span>
+                <button class="btn-capture">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                  Sync Playhead
+                </button>
+              </div>
+              <div class="boundary-input-box">
+                <input type="text" class="boundary-num" value="12.4">
+                <span class="boundary-unit">seconds</span>
+              </div>
+              <div class="nudge-group">
+                <button class="nudge-pill">-5s</button>
+                <button class="nudge-pill">-1s</button>
+                <button class="nudge-pill">+1s</button>
+                <button class="nudge-pill">+5s</button>
+              </div>
+            </div>
+
+            <div class="boundary-card">
+              <div class="boundary-head">
+                <span class="boundary-label">End Marker</span>
+                <button class="btn-capture">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                  Sync Playhead
+                </button>
+              </div>
+              <div class="boundary-input-box">
+                <input type="text" class="boundary-num" value="45.8">
+                <span class="boundary-unit">seconds</span>
+              </div>
+              <div class="nudge-group">
+                <button class="nudge-pill">-5s</button>
+                <button class="nudge-pill">-1s</button>
+                <button class="nudge-pill">+1s</button>
+                <button class="nudge-pill">+5s</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Playback Utility Strip -->
+          <div class="playback-strip">
+            <div class="strip-left">
+              <button class="btn-preview">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <span>Play Segment</span>
+              </button>
+              <button class="btn-download-hero">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                <span>Download MP4</span>
+              </button>
+            </div>
+            
+            <div class="loop-toggle-wrap">
+              <div class="switch">
+                <div class="switch-knob"></div>
+              </div>
+              <span>Seamless Loop</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Column: Sidebar -->
+      <aside class="sidebar-column">
+        <!-- Save Clip Card -->
+        <div class="save-card">
+          <div class="card-title">
+            <span>Clip Details & Export</span>
+            <span class="privacy-badge">🔒 Private by Default</span>
+          </div>
+
+          <div class="form-item">
+            <label class="form-label">Clip Title</label>
+            <input type="text" class="form-control" value="Cozy Rainy Night Beat Loop">
+          </div>
+
+          <div class="form-item">
+            <label class="form-label">Notes & Annotations</label>
+            <textarea class="form-control" rows="2" placeholder="Key study moments, timestamps, or mood tags..."></textarea>
+          </div>
+
+          <div class="form-item">
+            <label class="form-label">Tags</label>
+            <input type="text" class="form-control" value="lofi, chill, coding">
+          </div>
+
+          <div class="form-item">
+            <label class="form-label">Publish Channel</label>
+            <select class="form-control">
+              <option>Local Library Only (No Upload)</option>
+              <option>My Lofi Beats Channel</option>
+              <option>+ Authorize New Channel...</option>
+            </select>
+          </div>
+
+          <button class="btn-save-bin">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path><polyline points="17 21 17 13 7 13 7 21"></polyline><polyline points="7 3 7 8 15 8"></polyline></svg>
+            Save to Studio Bin
+          </button>
+        </div>
+
+        <!-- Saved Clips Bin -->
+        <div class="bin-card">
+          <div class="card-title">
+            <span>Studio Media Bin</span>
+            <span style="font-size: 0.75rem; color: var(--color-blue); font-weight: 700; cursor: pointer;">3 Clips</span>
+          </div>
+          
+          <input type="text" class="bin-search" placeholder="Filter clips by tag or title...">
+          
+          <div class="clip-list">
+            <div class="clip-item">
+              <div class="clip-info">
+                <span class="clip-name">Guitar Solo Hook</span>
+                <div class="clip-tags">
+                  <span class="tag-pill">#solo</span>
+                  <span class="tag-pill">#rock</span>
+                </div>
+              </div>
+              <span class="clip-time">18.2s</span>
+            </div>
+
+            <div class="clip-item">
+              <div class="clip-info">
+                <span class="clip-name">Tutorial React Hook Step</span>
+                <div class="clip-tags">
+                  <span class="tag-pill">#code</span>
+                  <span class="tag-pill">#frontend</span>
+                </div>
+              </div>
+              <span class="clip-time">42.0s</span>
+            </div>
+
+            <div class="clip-item">
+              <div class="clip-info">
+                <span class="clip-name">Funny Podcast Gag</span>
+                <div class="clip-tags">
+                  <span class="tag-pill">#laugh</span>
+                </div>
+              </div>
+              <span class="clip-time">09.5s</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+</body>
+</html>

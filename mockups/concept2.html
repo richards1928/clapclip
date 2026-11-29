@@ -1,0 +1,860 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Concept 2: Creative Atelier - ClapClip Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-cream: #FAFAF7;
+      --bg-white: #FFFFFF;
+      --bg-card: #FFFFFF;
+      --bg-accent-soft: #F4F4EE;
+      
+      --color-charcoal: #20242C;
+      --color-text-sub: #535965;
+      
+      --color-orange: #FF6B35;
+      --color-blue: #4169E1;
+      --color-yellow: #FFD447;
+      --color-mint: #42CBA5;
+      
+      --border-crisp: #E3E3DC;
+      --border-dark: #20242C;
+      
+      --shadow-atelier: 0 4px 20px rgba(32, 36, 44, 0.06);
+      --shadow-pop: 3px 3px 0px #20242C;
+      
+      --radius-editorial: 16px;
+      --radius-pill: 999px;
+      
+      --font-display: 'Space Grotesk', sans-serif;
+      --font-body: 'Inter', sans-serif;
+      --font-mono: 'JetBrains Mono', monospace;
+    }
+    
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    
+    body {
+      background: var(--bg-cream);
+      color: var(--color-charcoal);
+      font-family: var(--font-body);
+      padding: 16px 24px;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+    
+    .atelier-shell {
+      max-width: 1560px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    /* Top Bar */
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: var(--radius-editorial);
+      box-shadow: var(--shadow-atelier);
+    }
+    
+    .brand-mark {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    
+    .logo-badge {
+      background: var(--color-blue);
+      color: white;
+      font-family: var(--font-display);
+      font-size: 1.15rem;
+      font-weight: 700;
+      padding: 6px 14px;
+      border-radius: 10px;
+      letter-spacing: -0.02em;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    
+    .brand-title {
+      font-family: var(--font-display);
+      font-size: 1.3rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--color-charcoal);
+    }
+    
+    .editorial-tabs {
+      display: flex;
+      gap: 8px;
+    }
+    
+    .editorial-tab {
+      padding: 8px 18px;
+      border-radius: var(--radius-pill);
+      border: 1.5px solid transparent;
+      font-family: var(--font-display);
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--color-text-sub);
+      background: transparent;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    
+    .editorial-tab.active {
+      background: var(--color-charcoal);
+      color: white;
+    }
+    
+    .editorial-tab:hover:not(.active) {
+      border-color: var(--border-crisp);
+      background: var(--bg-accent-soft);
+    }
+    
+    .channel-connect-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--color-yellow);
+      color: var(--color-charcoal);
+      font-family: var(--font-display);
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 8px 16px;
+      border-radius: var(--radius-pill);
+      border: 1.5px solid var(--color-charcoal);
+      box-shadow: 2px 2px 0px var(--color-charcoal);
+      cursor: pointer;
+    }
+    
+    /* Studio Content Grid */
+    .studio-grid {
+      display: grid;
+      grid-template-columns: 1fr 440px;
+      gap: 16px;
+    }
+    
+    /* Left: Video Stage + Tape Scrubber */
+    .viewport-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    .url-strip {
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: var(--radius-editorial);
+      padding: 6px 6px 6px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      box-shadow: var(--shadow-atelier);
+    }
+    
+    .url-input {
+      flex: 1;
+      border: none;
+      outline: none;
+      font-family: var(--font-mono);
+      font-size: 0.88rem;
+      color: var(--color-charcoal);
+    }
+    
+    .btn-action-orange {
+      background: var(--color-orange);
+      color: white;
+      border: 1.5px solid var(--color-charcoal);
+      padding: 10px 22px;
+      border-radius: 10px;
+      font-family: var(--font-display);
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      box-shadow: 2px 2px 0px var(--color-charcoal);
+      transition: all 0.1s ease;
+    }
+    
+    .btn-action-orange:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px var(--color-charcoal);
+    }
+    
+    /* Master Stage Display */
+    .stage-card {
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: var(--radius-editorial);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: var(--shadow-atelier);
+    }
+    
+    .screen-bezel {
+      aspect-ratio: 16 / 9;
+      background: #11141B;
+      border-radius: 12px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    
+    .screen-bg {
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 70% 30%, rgba(65, 105, 225, 0.4), transparent 50%),
+                  radial-gradient(circle at 30% 70%, rgba(255, 107, 53, 0.35), transparent 50%),
+                  linear-gradient(135deg, #1B1F2A 0%, #0E1017 100%);
+    }
+    
+    .screen-hud {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      z-index: 2;
+    }
+    
+    .live-badge {
+      background: var(--color-mint);
+      color: var(--color-charcoal);
+      font-family: var(--font-display);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--color-charcoal);
+    }
+    
+    .play-hero-btn {
+      position: relative;
+      z-index: 3;
+      width: 72px;
+      height: 72px;
+      background: var(--bg-white);
+      color: var(--color-charcoal);
+      border: 2px solid var(--color-charcoal);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 4px 4px 0px var(--color-charcoal);
+      transition: transform 0.15s ease;
+    }
+    
+    .play-hero-btn:hover {
+      transform: scale(1.06);
+    }
+    
+    /* Tape Scrubber Timeline */
+    .tape-timeline-card {
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: var(--radius-editorial);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: var(--shadow-atelier);
+    }
+    
+    .timeline-meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .timeline-title {
+      font-family: var(--font-display);
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+    }
+    
+    .tape-duration-tag {
+      background: var(--color-yellow);
+      border: 1.5px solid var(--color-charcoal);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px var(--color-charcoal);
+    }
+    
+    /* Tape track */
+    .tape-track {
+      height: 64px;
+      background: #EFEFEA;
+      border: 2px solid var(--color-charcoal);
+      border-radius: 10px;
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+    }
+    
+    .tape-ticks {
+      position: absolute;
+      inset: 0;
+      background-image: repeating-linear-gradient(
+        to right,
+        transparent,
+        transparent 14px,
+        #C8C8BE 15px
+      );
+    }
+    
+    .tape-selection {
+      position: absolute;
+      left: 20%;
+      width: 48%;
+      height: 100%;
+      background: rgba(65, 105, 225, 0.15);
+      border-left: 3px solid var(--color-blue);
+      border-right: 3px solid var(--color-blue);
+    }
+    
+    .marker-flag-start {
+      position: absolute;
+      left: 20%;
+      top: 0;
+      background: var(--color-blue);
+      color: white;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-bottom-right-radius: 6px;
+    }
+    
+    .marker-flag-end {
+      position: absolute;
+      left: calc(68% - 46px);
+      top: 0;
+      background: var(--color-blue);
+      color: white;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-bottom-left-radius: 6px;
+    }
+    
+    .needle-indicator {
+      position: absolute;
+      left: 42%;
+      top: 0;
+      bottom: 0;
+      width: 3px;
+      background: var(--color-orange);
+      box-shadow: 0 0 6px rgba(255, 107, 53, 0.6);
+      z-index: 5;
+    }
+    
+    /* Fine-tune Strip */
+    .fine-tune-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    
+    .tune-box {
+      border: 1.5px solid var(--border-crisp);
+      background: var(--bg-cream);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    
+    .tune-label {
+      font-family: var(--font-display);
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--color-text-sub);
+    }
+    
+    .tune-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .tune-num-input {
+      font-family: var(--font-mono);
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+      border: none;
+      background: transparent;
+      width: 80px;
+    }
+    
+    .nudge-buttons {
+      display: flex;
+      gap: 4px;
+    }
+    
+    .nudge-btn {
+      background: white;
+      border: 1px solid var(--border-crisp);
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    
+    .nudge-btn:hover {
+      background: var(--color-charcoal);
+      color: white;
+      border-color: var(--color-charcoal);
+    }
+    
+    /* Playback Strip */
+    .atelier-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    
+    .btn-preview-blue {
+      background: white;
+      color: var(--color-blue);
+      border: 1.5px solid var(--color-blue);
+      padding: 10px 20px;
+      border-radius: 10px;
+      font-family: var(--font-display);
+      font-size: 0.9rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    
+    .btn-preview-blue:hover {
+      background: var(--color-blue);
+      color: white;
+    }
+    
+    /* Right Column: Metadata */
+    .meta-column {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    
+    .meta-card {
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: var(--radius-editorial);
+      padding: 20px;
+      box-shadow: var(--shadow-atelier);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    
+    .section-header {
+      font-family: var(--font-display);
+      font-size: 1.1rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .mint-pill {
+      background: var(--color-mint);
+      color: var(--color-charcoal);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--color-charcoal);
+    }
+    
+    .editorial-field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    
+    .field-title {
+      font-family: var(--font-display);
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--color-text-sub);
+    }
+    
+    .field-input {
+      border: 1.5px solid var(--border-crisp);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--font-body);
+      font-size: 0.9rem;
+      outline: none;
+    }
+    
+    .field-input:focus {
+      border-color: var(--color-charcoal);
+    }
+    
+    .tag-cloud {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    
+    .tag-item {
+      background: var(--color-yellow);
+      border: 1px solid var(--color-charcoal);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 4px;
+    }
+    
+    .btn-save-editorial {
+      background: var(--color-charcoal);
+      color: white;
+      border: none;
+      padding: 12px;
+      border-radius: 10px;
+      font-family: var(--font-display);
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 2px 2px 0px var(--color-blue);
+      transition: all 0.15s ease;
+    }
+    
+    .btn-save-editorial:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px var(--color-blue);
+    }
+    
+    /* Bottom Horizontal Filmstrip Shelf */
+    .filmstrip-shelf {
+      background: var(--bg-white);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: var(--radius-editorial);
+      padding: 16px 20px;
+      box-shadow: var(--shadow-atelier);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    
+    .shelf-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    
+    .shelf-title {
+      font-family: var(--font-display);
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    
+    .film-cards-row {
+      display: flex;
+      gap: 14px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    
+    .film-card {
+      min-width: 220px;
+      background: var(--bg-cream);
+      border: 1.5px solid var(--border-crisp);
+      border-radius: 12px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    
+    .film-card:hover {
+      border-color: var(--color-charcoal);
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-pop);
+    }
+    
+    .film-thumb {
+      height: 90px;
+      background: linear-gradient(135deg, #2E3440, #4C566A);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+    }
+    
+    .thumb-dur {
+      position: absolute;
+      bottom: 6px;
+      right: 6px;
+      background: rgba(0, 0, 0, 0.7);
+      color: white;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    
+    .film-body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    
+    .film-name {
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--color-charcoal);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <div class="atelier-shell">
+    <!-- Top Editorial Header -->
+    <header class="top-bar">
+      <div class="brand-mark">
+        <div class="logo-badge">⚡ CC</div>
+        <div class="brand-title">CLAPCLIP ATELIER</div>
+      </div>
+      
+      <div class="editorial-tabs">
+        <button class="editorial-tab active">Studio Editor</button>
+        <button class="editorial-tab">YouTube Management</button>
+        <button class="editorial-tab">Media Archive</button>
+      </div>
+
+      <div class="channel-connect-pill">
+        <span>+ Connect Channel</span>
+      </div>
+    </header>
+
+    <!-- Main Workspace Grid -->
+    <main class="studio-grid">
+      <!-- Left: Stage & Scrubber -->
+      <section class="viewport-column">
+        <!-- URL Input -->
+        <div class="url-strip">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input type="text" class="url-input" value="https://www.youtube.com/watch?v=5qap5aO4i9A">
+          <button class="btn-action-orange">
+            <span>Import Reel</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+
+        <!-- Video Canvas Stage -->
+        <div class="stage-card">
+          <div class="screen-bezel">
+            <div class="screen-bg"></div>
+            <div class="screen-hud">
+              <span class="live-badge">READY TO TRIM</span>
+              <span style="font-family: var(--font-mono); font-size: 0.78rem; color: #FFF; background: rgba(0,0,0,0.6); padding: 3px 8px; border-radius: 4px;">1080p 60FPS</span>
+            </div>
+            <div class="play-hero-btn">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="#20242C"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tape Scrubber Timeline -->
+        <div class="tape-timeline-card">
+          <div class="timeline-meta-bar">
+            <span class="timeline-title">Magnetic Tape Scrubber</span>
+            <div class="tape-duration-tag">SELECTED: 33.4s</div>
+          </div>
+
+          <!-- Ruler Track -->
+          <div class="tape-track">
+            <div class="tape-ticks"></div>
+            <div class="tape-selection"></div>
+            <div class="marker-flag-start">IN: 00:12.4</div>
+            <div class="marker-flag-end">OUT: 00:45.8</div>
+            <div class="needle-indicator"></div>
+          </div>
+
+          <!-- Fine-tune controls -->
+          <div class="fine-tune-row">
+            <div class="tune-box">
+              <span class="tune-label">Mark In Boundary</span>
+              <div class="tune-controls">
+                <input type="text" class="tune-num-input" value="12.4s">
+                <div class="nudge-buttons">
+                  <button class="nudge-btn">-1s</button>
+                  <button class="nudge-btn">+1s</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="tune-box">
+              <span class="tune-label">Mark Out Boundary</span>
+              <div class="tune-controls">
+                <input type="text" class="tune-num-input" value="45.8s">
+                <div class="nudge-buttons">
+                  <button class="nudge-btn">-1s</button>
+                  <button class="nudge-btn">+1s</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Actions -->
+          <div class="atelier-actions">
+            <div style="display: flex; gap: 10px;">
+              <button class="btn-preview-blue">▶ Play Cut</button>
+              <button class="btn-action-orange">⚡ Cut & Export MP4</button>
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 0.85rem;">
+              <span style="display: inline-block; width: 10px; height: 10px; background: var(--color-mint); border-radius: 50%;"></span>
+              Loop Enabled
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Metadata & Channel Publishing -->
+      <aside class="meta-column">
+        <div class="meta-card">
+          <div class="section-header">
+            <span>Clip Specification</span>
+            <span class="mint-pill">🔒 Private Sync</span>
+          </div>
+
+          <div class="editorial-field">
+            <label class="field-title">Clip Title</label>
+            <input type="text" class="field-input" value="Lofi Chill Beat Drop Session">
+          </div>
+
+          <div class="editorial-field">
+            <label class="field-title">Editorial Notes</label>
+            <textarea class="field-input" rows="3">Perfect ambient backing loop for studying.</textarea>
+          </div>
+
+          <div class="editorial-field">
+            <label class="field-title">Tags & Collections</label>
+            <div class="tag-cloud">
+              <span class="tag-item">#lofi</span>
+              <span class="tag-item">#chill</span>
+              <span class="tag-item">#focus</span>
+              <span class="tag-item">+ Add Tag</span>
+            </div>
+          </div>
+
+          <div class="editorial-field">
+            <label class="field-title">Destination Channel</label>
+            <select class="field-input">
+              <option>Studio Local Archive (Safe)</option>
+              <option>Main Creator Channel</option>
+            </select>
+          </div>
+
+          <button class="btn-save-editorial">Archive to Reel Bin</button>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom: Horizontal Filmstrip Shelf -->
+    <footer class="filmstrip-shelf">
+      <div class="shelf-head">
+        <div class="shelf-title">
+          <span>🎬 Reel Bin Archive</span>
+          <span style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--color-blue); font-weight: 700;">4 Saved Cuts</span>
+        </div>
+        <span style="font-size: 0.8rem; color: var(--color-text-sub); cursor: pointer;">View Full Archive →</span>
+      </div>
+
+      <div class="film-cards-row">
+        <div class="film-card">
+          <div class="film-thumb">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span class="thumb-dur">14.2s</span>
+          </div>
+          <div class="film-body">
+            <span class="film-name">Chill Guitar Intro</span>
+            <span style="font-size: 0.72rem; color: var(--color-text-sub);">Saved 2 hrs ago</span>
+          </div>
+        </div>
+
+        <div class="film-card">
+          <div class="film-thumb">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span class="thumb-dur">33.4s</span>
+          </div>
+          <div class="film-body">
+            <span class="film-name">Rainy Window Loop</span>
+            <span style="font-size: 0.72rem; color: var(--color-text-sub);">Saved yesterday</span>
+          </div>
+        </div>
+
+        <div class="film-card">
+          <div class="film-thumb">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span class="thumb-dur">08.9s</span>
+          </div>
+          <div class="film-body">
+            <span class="film-name">Podcast Punchline</span>
+            <span style="font-size: 0.72rem; color: var(--color-text-sub);">Saved 3 days ago</span>
+          </div>
+        </div>
+
+        <div class="film-card">
+          <div class="film-thumb">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span class="thumb-dur">25.0s</span>
+          </div>
+          <div class="film-body">
+            <span class="film-name">Code Walkthrough Step</span>
+            <span style="font-size: 0.72rem; color: var(--color-text-sub);">Saved 1 week ago</span>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

@@ -97,59 +97,102 @@ ClapClip is a self-hosted web application that allows users to connect their You
 
 ---
 
-## 📦 Installation
+## 📦 Installation & Setup Guide
 
-Ensure you have [Node.js](https://nodejs.org/) (v20+) installed on your machine.
+### 1. Prerequisites
+- **Node.js**: v20.0.0 or later (`node -v`)
+- **FFmpeg**: Bundled automatically via `ffmpeg-static` (or use system FFmpeg if globally in PATH).
+- **yt-dlp**: Downloaded automatically into `./bin/` on initial run or platform bootstrap.
 
-### 1. Set Up Environment Variables
-Create a `.env` file in the project root and add your credentials:
-```env
-GOOGLE_CLIENT_ID=your_google_oauth_client_id
-GOOGLE_CLIENT_SECRET=your_google_oauth_client_secret
-API_SECRET=your_api_secret
-ENCRYPTION_KEY=your_encryption_key
+### 2. Environment Variables Configuration
+Copy the template to your local `.env`:
+```bash
+# Windows
+copy .env.example .env
+
+# macOS / Linux
+cp .env.example .env
 ```
 
-### 2. Install Dependencies
+Configure your `.env` keys:
+| Variable | Description | Required? |
+|---|---|---|
+| `GOOGLE_CLIENT_ID` | Google Cloud OAuth 2.0 Web Client ID. | **Required** for YouTube Upload & Playlists |
+| `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth 2.0 Web Client Secret. | **Required** for YouTube Upload & Playlists |
+| `ENCRYPTION_KEY` | 32+ character key used to encrypt OAuth refresh tokens at rest in SQLite. | **Required** |
+| `HOST` | Network interface binding. Set to `0.0.0.0` to allow phones on the same Wi-Fi. | Optional (Default: `0.0.0.0`) |
+| `PORT` | Web server listening port. | Optional (Default: `5173`) |
+| `COOKIES_FILE` | Path to a Netscape `cookies.txt` file (for age-restricted or private clips). | Optional |
+| `YTDLP_PLAYER_CLIENTS` | Extractor client chain passed on retry attempt 2 (e.g. `default,web_safari`). | Optional (Default: `default,web_safari`) |
+| `YTDLP_PATH` | Explicit path to a custom `yt-dlp` executable if not using `./bin/`. | Optional |
+| `DATABASE_PATH` | Path to SQLite database file. | Optional (Default: `./clipper.db`) |
+
+> [!TIP]
+> Generate a secure `ENCRYPTION_KEY` via terminal:
+> ```bash
+> node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+> ```
+
+### 3. Install Dependencies
 ```bash
 npm install
 ```
 
-### 3. Run Development Server
+### 4. Updating yt-dlp
+YouTube frequently updates its web player. To ensure reliable extraction, keep `yt-dlp` updated:
 ```bash
-npm run dev
+npm run update:ytdlp
 ```
-Open [http://localhost:5173/](http://localhost:5173/) in your web browser.
+*Note: On server boot, ClapClip automatically checks the current `yt-dlp` version and logs it to stdout.*
+
+### 5. Running the Application
+- **Development Mode**:
+  ```bash
+  npm run dev
+  ```
+- **Production Mode (with automatic LAN IP detection for mobile)**:
+  ```bash
+  npm start
+  ```
+  On launch, ClapClip binds to `0.0.0.0:5173` and prints your local Wi-Fi / Ethernet IPv4 address (e.g. `http://192.168.1.6:5173/`). You can open this address from your iPhone or Android phone on the same network.
+
+### 6. Testing & Build
+```bash
+# Run all unit, database, and processing engine tests
+npm test
+
+# Compile client assets for production
+npm run build
+```
 
 ---
 
-## 🐳 Docker Deployment
+## ⚠️ Known Limitations & Operational Considerations
 
-ClapClip is pre-configured for Docker using a multi-stage Dockerfile that installs all necessary dependencies (`ffmpeg`, `python3`, `yt-dlp`).
+> [!WARNING]
+> **Back up ENCRYPTION_KEY**: If it is lost or changed, all connected channels must be reconnected, as stored OAuth tokens cannot be decrypted without the original key.
 
-### Build & Run via Docker Compose
-To compile the production assets and spin up the container environment, run:
-```bash
-docker-compose up -d --build
-```
-This maps the application to `http://localhost:5173/` and mounts persistent named volumes for the database, logs, and backups.
+1. **Video Accessibility Restrictions**:
+   - **Private videos**: Only work if the cookies' Google account has been given access to that video; otherwise they can't be downloaded.
+   - **Region-locked videos**: Blocked by the server's country; cookies don't help (it would need a server in an allowed region).
+   - **Age-restricted videos**: Need a `COOKIES_FILE` from a signed-in, age-verified account.
+   - **Removed / members-only (without membership)**: Can't be downloaded.
 
-### Volumes Configuration
-The following volumes are generated dynamically for local data persistence:
-* `clipper_db`: Mounts to `/app/database` tracking SQLite credentials and logs.
-* `backups_volume`: Mounts to `/app/backups` for safety backups.
-* `logs_volume`: Mounts to `/app/logs` tracking transaction outputs.
+2. **YouTube Data API v3 Quotas**:
+   - Standard Google Cloud projects receive a default allocation of **10,000 quota units per day**.
+   - A video upload (`videos.insert`) consumes **1,600 units**.
+   - Adding a clip to a playlist (`playlistItems.insert`) consumes **50 units**.
+   - Listing playlists / channels consumes **1 to 5 units**.
+   - If your quota is exhausted, ClapClip detects HTTP 403 `quotaExceeded` and provides a clear alert. Quotas reset daily at midnight Pacific Time (PST).
 
----
+3. **Clip Duration & Concurrency Limits**:
+   - Maximum clip length is capped at **10 minutes** (600 seconds) to ensure responsive rendering and prevent server overload.
+   - The in-memory job manager processes up to **2 concurrent downloads/trims** simultaneously; any additional requests are cleanly queued (`status: queued`).
+   - Completed clip files are retained for **30 minutes** before being swept automatically from `./temp/`.
 
-## ⚙️ Environment Variables
-
-| Variable | Description | Required / Optional |
-|---|---|---|
-| `GOOGLE_CLIENT_ID` | Your Google OAuth 2.0 Web Application Client ID. | Required for OAuth |
-| `GOOGLE_CLIENT_SECRET` | Your Google OAuth 2.0 Web Application Client Secret. | Required for OAuth |
-| `API_SECRET` | Secret key used to sign/verify custom API request authorizations. | Optional |
-| `ENCRYPTION_KEY` | Symmetric key used to encrypt cached credentials/tokens in SQLite database. | Required for DB encryption |
+4. **Mobile Download Behavior**:
+   - **iOS / iPadOS (Safari)**: Uses the native Web Share API (`navigator.share`) allowing direct "Save to Photos" / "Save Video" with a single tap.
+   - **Android / Desktop**: Delivers direct streaming attachment download with dual RFC 5987 Unicode filename headers and HTTP 206 Range support.
 
 ---
 
