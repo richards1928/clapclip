@@ -1570,6 +1570,24 @@ async function initYouTubeIntegration() {
   const banner = document.getElementById('oauth-status-banner');
   const inputs = document.getElementById('oauth-credentials-inputs');
   const desc = document.getElementById('oauth-modal-description');
+  const redirectUriCode = document.getElementById('oauth-redirect-uri-code');
+
+  // Dynamically populate authorized redirect URI code block from server or window origin
+  if (redirectUriCode) {
+    let resolvedRedirectUri = `${window.location.origin}/api/callback`;
+    try {
+      const versionRes = await fetch(apiUrl('/api/version'), { credentials: 'include' });
+      if (versionRes.ok) {
+        const versionData = await versionRes.json();
+        if (versionData.redirectUri) {
+          resolvedRedirectUri = versionData.redirectUri;
+        }
+      }
+    } catch (e) {
+      // Fallback gracefully to window.location.origin + '/api/callback'
+    }
+    redirectUriCode.textContent = resolvedRedirectUri;
+  }
 
   if (isServerOAuthConfigured) {
     if (banner) banner.classList.remove('hidden');

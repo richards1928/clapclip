@@ -753,26 +753,76 @@ async function runPhase3Tests() {
       assert.strictEqual(getAppBaseUrl(), 'http://localhost:5173');
       assert.strictEqual(getRedirectUri(), 'http://localhost:5173/api/callback');
 
-      // Test GET /api/debug-oauth endpoint
+      // Test GET /api/version endpoint
       process.env.APP_BASE_URL = 'https://clapclip-lordwillprovide.vercel.app';
       const testApp = createApp();
-      let debugStatus = 0;
-      let debugBody = null;
-      const mockDebugRes = {
+      let versionStatus = 0;
+      let versionBody = null;
+      const mockVersionRes = {
         setHeader: () => {},
-        status: (s) => { debugStatus = s; return mockDebugRes; },
-        json: (b) => { if (!debugStatus) debugStatus = 200; debugBody = b; return mockDebugRes; },
-        end: () => mockDebugRes
+        status: (s) => { versionStatus = s; return mockVersionRes; },
+        json: (b) => { if (!versionStatus) versionStatus = 200; versionBody = b; return mockVersionRes; },
+        end: () => mockVersionRes
       };
       testApp.handle({
         method: 'GET',
-        url: '/api/debug-oauth',
+        url: '/api/version',
         headers: {},
         socket: { remoteAddress: '127.0.0.1' }
-      }, mockDebugRes);
-      assert.strictEqual(debugStatus, 200);
-      assert.strictEqual(debugBody.redirectUri, 'https://clapclip-lordwillprovide.vercel.app/api/callback');
-      console.log('✓ GET /api/debug-oauth responds with { redirectUri }.');
+      }, mockVersionRes);
+      assert.strictEqual(versionStatus, 200);
+      assert.strictEqual(versionBody.redirectUri, 'https://clapclip-lordwillprovide.vercel.app/api/callback');
+      assert.strictEqual(versionBody.appBaseUrl, 'https://clapclip-lordwillprovide.vercel.app');
+      assert.ok(versionBody.commit);
+      console.log('✓ GET /api/version responds with commit, redirectUri, and appBaseUrl.');
+
+      // Test alias /api/auth/callback is wired to handleOAuthCallback (returns 400 when missing query params)
+      let aliasStatus = 0;
+      let aliasBody = '';
+      const mockAliasRes = {
+        setHeader: () => {},
+        status: (s) => { aliasStatus = s; return mockAliasRes; },
+        type: () => mockAliasRes,
+        send: (b) => { aliasBody = b; return mockAliasRes; },
+        end: () => mockAliasRes
+      };
+      testApp.handle({
+        method: 'GET',
+        url: '/api/auth/callback',
+        headers: {},
+        socket: { remoteAddress: '127.0.0.1' }
+      }, mockAliasRes);
+      assert.strictEqual(aliasStatus, 400);
+      console.log('✓ /api/auth/callback correctly aliases handleOAuthCallback.');
+
+      // Test missing APP_BASE_URL in production rejects /api/auth
+      const origEnv = process.env.NODE_ENV;
+      try {
+        process.env.NODE_ENV = 'production';
+        delete process.env.APP_BASE_URL;
+        assert.strictEqual(getAppBaseUrl(), null);
+        assert.strictEqual(getRedirectUri(), null);
+
+        let authErrStatus = 0;
+        let authErrBody = null;
+        const mockAuthErrRes = {
+          setHeader: () => {},
+          status: (s) => { authErrStatus = s; return mockAuthErrRes; },
+          json: (b) => { authErrBody = b; return mockAuthErrRes; },
+          end: () => mockAuthErrRes
+        };
+        testApp.handle({
+          method: 'GET',
+          url: '/api/auth',
+          headers: {},
+          socket: { remoteAddress: '127.0.0.1' }
+        }, mockAuthErrRes);
+        assert.strictEqual(authErrStatus, 500);
+        assert.strictEqual(authErrBody.error, 'MISCONFIGURED_APP_BASE_URL');
+        console.log('✓ /api/auth safely returns 500 JSON error when APP_BASE_URL is missing in production.');
+      } finally {
+        process.env.NODE_ENV = origEnv;
+      }
     } finally {
       process.env.APP_BASE_URL = oldAppBase;
     }

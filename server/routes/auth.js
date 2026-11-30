@@ -6,14 +6,28 @@ import { getOrCreateSessionId, signSessionId } from '../middleware/auth.js';
 
 const router = Router();
 
+// Startup check: warn if deprecated GOOGLE_REDIRECT_URI is still present in the environment
+if (process.env.GOOGLE_REDIRECT_URI) {
+  console.warn('\n⚠️  [ClapClip Security Warning] GOOGLE_REDIRECT_URI is set in the environment but is DEPRECATED AND IGNORED.');
+  console.warn('   The OAuth redirect URI is derived strictly from APP_BASE_URL (${APP_BASE_URL}/api/callback).');
+  console.warn('   Please delete GOOGLE_REDIRECT_URI from your hosting dashboard / .env file.\n');
+}
+
 /**
  * Resolves the canonical base URL of the ClapClip application in ONE place.
- * Strictly uses process.env.APP_BASE_URL or fallback 'http://localhost:5173'.
+ * Strictly uses process.env.APP_BASE_URL.
+ * If APP_BASE_URL is missing in production, returns null so caller can reject safely.
+ * In development, defaults to 'http://localhost:5173'.
  * Never uses VERCEL_URL or the request Host header.
  */
 export function getAppBaseUrl() {
-  const BASE_URL = process.env.APP_BASE_URL || 'http://localhost:5173';
-  return BASE_URL.replace(/\/+$/, '');
+  if (process.env.APP_BASE_URL) {
+    return process.env.APP_BASE_URL.replace(/\/+$/, '');
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return null;
+  }
+  return 'http://localhost:5173';
 }
 
 /**
@@ -23,8 +37,9 @@ export function getAppBaseUrl() {
  * Used identically in /api/auth AND in the token exchange in /api/callback.
  */
 export function getRedirectUri() {
-  const BASE_URL = getAppBaseUrl();
-  return `${BASE_URL}/api/callback`;
+  const baseUrl = getAppBaseUrl();
+  if (!baseUrl) return null;
+  return `${baseUrl}/api/callback`;
 }
 
 /**
@@ -32,6 +47,14 @@ export function getRedirectUri() {
  * Initiates Google OAuth consent redirection with signed CSRF state bound to visitor's ownerId
  */
 router.get('/', (req, res) => {
+  const redirectUri = getRedirectUri();
+  if (!redirectUri) {
+    return res.status(500).json({
+      error: 'MISCONFIGURED_APP_BASE_URL',
+      message: 'APP_BASE_URL environment variable is missing in production (NODE_ENV=production). Set APP_BASE_URL=https://clapclip-lordwillprovide.vercel.app in your environment variables to enable Google OAuth.'
+    });
+  }
+
   const clientId = req.query.clientId || process.env.GOOGLE_CLIENT_ID;
   const clientSecret = req.query.clientSecret || process.env.GOOGLE_CLIENT_SECRET;
 
@@ -57,8 +80,6 @@ router.get('/', (req, res) => {
   const stateSecret = process.env.API_SECRET || process.env.ENCRYPTION_KEY || 'clapclip-state-secret';
   const stateSig = crypto.createHmac('sha256', stateSecret).update(rawState).digest('base64url');
   const stateParam = `${rawState}.${stateSig}`;
-
-  const redirectUri = getRedirectUri();
 
   const scopes = [
     'https://www.googleapis.com/auth/youtube.upload',

@@ -56,12 +56,12 @@ Configure YouTube OAuth credentials in the [Google Cloud Console](https://consol
    - `https://<YOUR-VERCEL-DOMAIN>` (e.g. `https://clapclip.vercel.app`)
    - `http://localhost:5173` *(for local dev)*
 3. Under **Authorized redirect URIs**, add:
-   - `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback`
+   - `https://<YOUR-VERCEL-DOMAIN>/api/callback`
    - `http://localhost:5173/api/callback` *(for local dev)*
 4. Ensure the **YouTube Data API v3** is enabled under APIs & Services.
 
 > [!NOTE]
-> Because OAuth flows through Vercel's same-origin `/api` proxy, your `GOOGLE_REDIRECT_URI` is permanent. It **never changes**, even when your Cloudflare quick tunnel generates a new URL.
+> The single source of truth for the OAuth redirect URI is `APP_BASE_URL` (`${APP_BASE_URL}/api/callback`). Because OAuth flows through Vercel's same-origin `/api` proxy, your redirect URI is permanent and never changes, even when your Cloudflare quick tunnel generates a new URL. (Deprecated `GOOGLE_REDIRECT_URI` is ignored and should be deleted).
 
 ---
 
@@ -75,7 +75,7 @@ ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 SIGNING_SECRET=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your_client_secret
-GOOGLE_REDIRECT_URI=https://<YOUR-VERCEL-DOMAIN>/api/auth/callback
+APP_BASE_URL=https://<YOUR-VERCEL-DOMAIN>
 FRONTEND_URL=https://<YOUR-VERCEL-DOMAIN>
 ALLOWED_ORIGINS=https://<YOUR-VERCEL-DOMAIN>
 ```
@@ -141,7 +141,7 @@ ClapClip stores its SQLite database and temporary rendering jobs inside `DATA_DI
 | `SIGNING_SECRET` | *(32+ char hex key)* | Secret key for HMAC download links. |
 | `GOOGLE_CLIENT_ID` | `xxx.apps.googleusercontent.com` | Google Cloud OAuth Client ID. |
 | `GOOGLE_CLIENT_SECRET` | `GOCSPX-xxx` | Google Cloud OAuth Client Secret. |
-| `GOOGLE_REDIRECT_URI` | `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback` | Callback URL through Vercel proxy. |
+| `APP_BASE_URL` | `https://<YOUR-VERCEL-DOMAIN>` | Base URL of frontend used to derive `${APP_BASE_URL}/api/callback`. |
 | `FRONTEND_URL` | `https://<YOUR-VERCEL-DOMAIN>` | Your Vercel frontend URL. |
 | `ALLOWED_ORIGINS` | `https://<YOUR-VERCEL-DOMAIN>` | CORS allowed origin. |
 
@@ -159,4 +159,4 @@ ClapClip stores its SQLite database and temporary rendering jobs inside `DATA_DI
 3. **Large Clip Download Fails / CORS on iOS**:
    The iOS "Save to Photos" flow downloads the clip file directly from the tunnel/backend (`fetch(signedUrl) → blob → navigator.share`). Verify `ALLOWED_ORIGINS` includes your exact Vercel frontend URL so cross-origin response headers (`Content-Disposition, Content-Length`) are accessible.
 4. **OAuth Error: `redirect_uri_mismatch`**:
-   Ensure `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback` is registered under **Authorized redirect URIs** in Google Cloud Console.
+   Ensure `https://<YOUR-VERCEL-DOMAIN>/api/callback` is registered under **Authorized redirect URIs** in Google Cloud Console. Note: ClapClip also supports `/api/auth/callback` as an alias for backward compatibility.

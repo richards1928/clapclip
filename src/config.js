@@ -37,10 +37,18 @@ export function validateEnvironment(env = process.env) {
     if (!env.GOOGLE_CLIENT_SECRET) {
       errors.push('GOOGLE_CLIENT_SECRET is required in production environment.');
     }
+    if (!env.APP_BASE_URL) {
+      warnings.push('APP_BASE_URL is not set in production. OAuth login flow requires APP_BASE_URL (e.g. https://clapclip-lordwillprovide.vercel.app).');
+    }
   } else {
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
       warnings.push('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET not configured in .env. Running in client-side OAuth credentials fallback mode.');
     }
+  }
+
+  // 3. Check for deprecated GOOGLE_REDIRECT_URI
+  if (env.GOOGLE_REDIRECT_URI) {
+    warnings.push('GOOGLE_REDIRECT_URI is deprecated and ignored. The OAuth redirect URI is derived strictly from APP_BASE_URL (${APP_BASE_URL}/api/callback). Please delete GOOGLE_REDIRECT_URI from your hosting dashboard / .env file.');
   }
 
   // Sanitized summary with no secrets exposed
