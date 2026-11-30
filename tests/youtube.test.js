@@ -121,51 +121,90 @@ async function runTests() {
     assert.strictEqual(updatedCredsA.expires_at, 9999999999);
     console.log('✓ updateChannelTokens updated tokens correctly for ownerA.');
     
-    // 7. Test savePlaylists & getCachedPlaylists
-    const testPlaylists = [
-      { id: 'PL1', title: 'Tutorials' },
-      { id: 'PL2', title: 'Highlights' }
+    // 7. Test savePlaylists & getCachedPlaylists for both owners connecting SAME channel
+    const testPlaylistsA = [
+      { id: 'PL_A1', title: 'Alice Tutorials' },
+      { id: 'PL_A2', title: 'Alice Highlights' }
     ];
-    await db.savePlaylists('UC123456789', ownerA, testPlaylists);
-    console.log('✓ savePlaylists succeeded for ownerA.');
+    const testPlaylistsB = [
+      { id: 'PL_B1', title: 'Bob Gaming' }
+    ];
+    await db.savePlaylists('UC123456789', ownerA, testPlaylistsA);
+    await db.savePlaylists('UC123456789', ownerB, testPlaylistsB);
+    console.log('✓ savePlaylists succeeded for both owners sharing channel_id.');
     
     const cachedPlaylistsA = await db.getCachedPlaylists('UC123456789', ownerA);
     assert.strictEqual(cachedPlaylistsA.length, 2);
-    assert.strictEqual(cachedPlaylistsA[0].id, 'PL1');
-    assert.strictEqual(cachedPlaylistsA[0].title, 'Tutorials');
+    assert.strictEqual(cachedPlaylistsA[0].id, 'PL_A1');
+    assert.strictEqual(cachedPlaylistsA[0].title, 'Alice Tutorials');
     
     const cachedPlaylistsB = await db.getCachedPlaylists('UC123456789', ownerB);
-    assert.strictEqual(cachedPlaylistsB.length, 0, 'CRITICAL: Playlists must be isolated per owner!');
-    console.log('✓ getCachedPlaylists verified with strict owner isolation.');
+    assert.strictEqual(cachedPlaylistsB.length, 1);
+    assert.strictEqual(cachedPlaylistsB[0].id, 'PL_B1');
+    assert.strictEqual(cachedPlaylistsB[0].title, 'Bob Gaming');
+    console.log('✓ getCachedPlaylists verified: each owner only sees their own playlists without FK errors.');
     
-    // 8. Test createUploadLog & getUploadLogs
-    const testUpload = {
+    // 8. Test createUploadLog & getUploadLogs for both owners connecting SAME channel
+    const testUploadA = {
       videoId: 'dQw4w9WgXcQ',
-      title: 'Testing Clip Upload Log',
+      title: 'Alice Clip Upload',
       startTime: 5.0,
       endTime: 15.0,
-      playlistId: 'PL1',
+      playlistId: 'PL_A1',
       channelId: 'UC123456789',
       ownerId: ownerA
     };
+    const testUploadB = {
+      videoId: 'eYq7WapuDLU',
+      title: 'Bob Clip Upload',
+      startTime: 20.0,
+      endTime: 30.0,
+      playlistId: 'PL_B1',
+      channelId: 'UC123456789',
+      ownerId: ownerB
+    };
     
-    const logId = await db.createUploadLog(testUpload);
-    assert.ok(logId);
-    console.log('✓ createUploadLog succeeded with ownerA.');
+    const logIdA = await db.createUploadLog(testUploadA);
+    assert.ok(logIdA);
+    const logIdB = await db.createUploadLog(testUploadB);
+    assert.ok(logIdB);
+    console.log('✓ createUploadLog succeeded for both owners without foreign key mismatch errors.');
     
     let logsA = await db.getUploadLogs(ownerA);
     assert.strictEqual(logsA.length, 1);
-    assert.strictEqual(logsA[0].id, logId);
+    assert.strictEqual(logsA[0].id, logIdA);
+    assert.strictEqual(logsA[0].title, 'Alice Clip Upload');
     assert.strictEqual(logsA[0].status, 'pending');
     assert.strictEqual(logsA[0].channelName, 'Alice YouTube Channel');
-    assert.strictEqual(logsA[0].playlistTitle, 'Tutorials');
+    assert.strictEqual(logsA[0].playlistTitle, 'Alice Tutorials');
     
     let logsB = await db.getUploadLogs(ownerB);
-    assert.strictEqual(logsB.length, 0, 'CRITICAL: Upload history must never leak across visitor sessions!');
-    console.log('✓ getUploadLogs verified with strict per-visitor privacy.');
+    assert.strictEqual(logsB.length, 1);
+    assert.strictEqual(logsB[0].id, logIdB);
+    assert.strictEqual(logsB[0].title, 'Bob Clip Upload');
+    assert.strictEqual(logsB[0].status, 'pending');
+    assert.strictEqual(logsB[0].channelName, 'Alice YouTube Channel (Bob View)');
+    assert.strictEqual(logsB[0].playlistTitle, 'Bob Gaming');
+    console.log('✓ getUploadLogs verified with strict per-visitor privacy: each owner sees only their own rows.');
+
+    // 8b. Foreign Key Constraint Enforcement Test: inserting with non-existent channel or unowned channel must fail
+    try {
+      await db.createUploadLog({
+        videoId: 'invalidVid',
+        title: 'Unowned Channel Upload',
+        startTime: 0,
+        endTime: 5,
+        channelId: 'UC_DOES_NOT_EXIST',
+        ownerId: ownerA
+      });
+      assert.fail('Inserting upload with invalid channelId must fail foreign key check');
+    } catch (fkErr) {
+      assert.ok(fkErr.message.includes('FOREIGN KEY') || fkErr.message.includes('SQLITE_CONSTRAINT'), 'Must fail FK check');
+      console.log('✓ Foreign key constraint successfully blocks inserts with invalid/unconnected channels.');
+    }
     
     // 9. Test updateUploadLog (completed)
-    await db.updateUploadLog(logId, 'completed', { youtubeVideoId: 'newYTVideoId' });
+    await db.updateUploadLog(logIdA, 'completed', { youtubeVideoId: 'newYTVideoId' });
     logsA = await db.getUploadLogs(ownerA);
     assert.strictEqual(logsA[0].status, 'completed');
     assert.strictEqual(logsA[0].youtubeVideoId, 'newYTVideoId');
@@ -182,10 +221,15 @@ async function runTests() {
     const emptyLogsA = await db.getUploadLogs(ownerA);
     assert.strictEqual(emptyLogsA.length, 0);
     
-    // Ensure Bob's connection is intact after Alice disconnected hers
+    // Ensure Bob's connection, playlists, and uploads are INTACT after Alice disconnected hers
     const bStillConnected = await db.getChannels(ownerB);
     assert.strictEqual(bStillConnected.length, 1, 'Deleting Alice connection must not affect Bob connection!');
-    console.log('✓ deleteChannel successfully deleted only caller channel and cascaded logs.');
+    const bPlaylistsStillExist = await db.getCachedPlaylists('UC123456789', ownerB);
+    assert.strictEqual(bPlaylistsStillExist.length, 1, 'Bob playlists must remain intact after Alice disconnected!');
+    const bUploadsStillExist = await db.getUploadLogs(ownerB);
+    assert.strictEqual(bUploadsStillExist.length, 1, 'Bob uploads must remain intact after Alice disconnected!');
+    assert.strictEqual(bUploadsStillExist[0].title, 'Bob Clip Upload');
+    console.log('✓ deleteChannel successfully deleted only caller channel and cascaded logs, preserving other owners.');
     
     // 11. Test ADMIN_CLAIM_TOKEN
     process.env.ADMIN_CLAIM_TOKEN = 'secret_admin_claim_token_123';

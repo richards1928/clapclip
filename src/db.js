@@ -181,102 +181,209 @@ export function getQuery(sql, params = []) {
 }
 
 /**
+ * Creates a timestamped backup of the database file before schema migration.
+ */
+export function backupDatabase(dbPath) {
+  if (!dbPath || !fs.existsSync(dbPath)) return;
+  try {
+    const projectRoot = path.resolve(__dirname, '..');
+    const backupsDir = path.join(projectRoot, 'backups');
+    if (!fs.existsSync(backupsDir)) {
+      fs.mkdirSync(backupsDir, { recursive: true });
+    }
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupName = `clipper_backup_${timestamp}.db`;
+    const backupPath = path.join(backupsDir, backupName);
+    fs.copyFileSync(dbPath, backupPath);
+    console.log(`[ClapClip SQLite Migration] Database backup created at: ${backupPath}`);
+  } catch (err) {
+    console.warn('[ClapClip SQLite Migration Warning] Could not back up database file:', err.message);
+  }
+}
+
+/**
+ * Migrates existing tables to use SQLite safe table-rebuild procedure:
+ * - channels: id INTEGER PRIMARY KEY AUTOINCREMENT + UNIQUE(owner_id, channel_id)
+ * - playlists: composite FOREIGN KEY (owner_id, channel_id) REFERENCES channels(owner_id, channel_id) ON DELETE CASCADE
+ * - uploads: composite FOREIGN KEY (owner_id, channel_id) REFERENCES channels(owner_id, channel_id) ON DELETE CASCADE
+ * Idempotent: checks table column definitions and foreign keys before executing.
+ */
+export async function migrateToCompositeForeignKeys() {
+  const activeDbPath = getDatabasePath();
+
+  const channelCols = await allQuery("PRAGMA table_info(channels)");
+  const hasChannels = channelCols.length > 0;
+  if (!hasChannels) {
+    return; // Fresh database, standard create tables will initialize it
+  }
+
+  const hasChannelIdPk = channelCols.some(c => c.name === 'id' && c.pk === 1);
+  const uploadFks = await allQuery("PRAGMA foreign_key_list(uploads)");
+  const hasCompositeUploadFk = uploadFks.some(f => f.table === 'channels' && f.from === 'owner_id') &&
+                               uploadFks.some(f => f.table === 'channels' && f.from === 'channel_id');
+
+  if (hasChannelIdPk && hasCompositeUploadFk) {
+    return; // Already up to date
+  }
+
+  console.log('[ClapClip SQLite Migration] Upgrading schema: rebuilding channels, playlists, and uploads with composite foreign keys...');
+  backupDatabase(activeDbPath);
+
+  // Safe table-rebuild procedure: turn foreign keys off outside transaction
+  await runQuery("PRAGMA foreign_keys = OFF;");
+  await runQuery("BEGIN TRANSACTION;");
+
+  try {
+    // 1. Create channels_new
+    await runQuery(`
+      CREATE TABLE channels_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        channel_id TEXT NOT NULL,
+        owner_id TEXT,
+        channel_name TEXT,
+        channel_avatar TEXT,
+        client_id TEXT,
+        client_secret TEXT,
+        access_token TEXT,
+        refresh_token TEXT,
+        expires_at INTEGER,
+        status TEXT DEFAULT 'connected',
+        created_at INTEGER,
+        UNIQUE(owner_id, channel_id)
+      )
+    `);
+
+    // 2. Create playlists_new with composite foreign key
+    await runQuery(`
+      CREATE TABLE playlists_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_id TEXT NOT NULL,
+        channel_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        title TEXT,
+        synced_at INTEGER,
+        UNIQUE(owner_id, playlist_id),
+        FOREIGN KEY (owner_id, channel_id) REFERENCES channels(owner_id, channel_id) ON DELETE CASCADE
+      )
+    `);
+
+    // 3. Create uploads_new with composite foreign key
+    await runQuery(`
+      CREATE TABLE uploads_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        video_id TEXT,
+        title TEXT,
+        start_time REAL,
+        end_time REAL,
+        playlist_id TEXT,
+        channel_id TEXT NOT NULL,
+        owner_id TEXT NOT NULL,
+        status TEXT DEFAULT 'pending',
+        error_message TEXT,
+        youtube_video_id TEXT,
+        created_at INTEGER,
+        FOREIGN KEY (owner_id, channel_id) REFERENCES channels(owner_id, channel_id) ON DELETE CASCADE
+      )
+    `);
+
+    // 4. Copy existing channels data into channels_new
+    const channelHasId = channelCols.some(c => c.name === 'id');
+    if (channelHasId) {
+      await runQuery(`
+        INSERT OR IGNORE INTO channels_new (id, channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
+        SELECT id, channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at
+        FROM channels
+      `);
+    } else {
+      await runQuery(`
+        INSERT OR IGNORE INTO channels_new (channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
+        SELECT channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at
+        FROM channels
+      `);
+    }
+
+    // 5. Copy existing playlists data into playlists_new (fill owner_id from matching channel if missing)
+    const playlistCols = await allQuery("PRAGMA table_info(playlists)");
+    if (playlistCols.length > 0) {
+      await runQuery(`
+        INSERT OR IGNORE INTO playlists_new (playlist_id, channel_id, owner_id, title, synced_at)
+        SELECT p.playlist_id, p.channel_id,
+               COALESCE(p.owner_id, (SELECT c.owner_id FROM channels_new c WHERE c.channel_id = p.channel_id AND c.owner_id IS NOT NULL LIMIT 1), 'legacy_default'),
+               p.title, p.synced_at
+        FROM playlists p
+        WHERE p.channel_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM channels_new c
+            WHERE c.channel_id = p.channel_id
+              AND c.owner_id = COALESCE(p.owner_id, (SELECT c2.owner_id FROM channels_new c2 WHERE c2.channel_id = p.channel_id AND c2.owner_id IS NOT NULL LIMIT 1), 'legacy_default')
+          )
+      `);
+    }
+
+    // 6. Copy existing uploads data into uploads_new (fill owner_id from matching channel if missing)
+    const uploadCols = await allQuery("PRAGMA table_info(uploads)");
+    if (uploadCols.length > 0) {
+      await runQuery(`
+        INSERT OR IGNORE INTO uploads_new (id, video_id, title, start_time, end_time, playlist_id, channel_id, owner_id, status, error_message, youtube_video_id, created_at)
+        SELECT u.id, u.video_id, u.title, u.start_time, u.end_time, u.playlist_id, u.channel_id,
+               COALESCE(u.owner_id, (SELECT c.owner_id FROM channels_new c WHERE c.channel_id = u.channel_id AND c.owner_id IS NOT NULL LIMIT 1), 'legacy_default'),
+               u.status, u.error_message, u.youtube_video_id, u.created_at
+        FROM uploads u
+        WHERE u.channel_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM channels_new c
+            WHERE c.channel_id = u.channel_id
+              AND c.owner_id = COALESCE(u.owner_id, (SELECT c2.owner_id FROM channels_new c2 WHERE c2.channel_id = u.channel_id AND c2.owner_id IS NOT NULL LIMIT 1), 'legacy_default')
+          )
+      `);
+    }
+
+    // 7. Drop old tables
+    await runQuery("DROP TABLE IF EXISTS uploads;");
+    await runQuery("DROP TABLE IF EXISTS playlists;");
+    await runQuery("DROP TABLE IF EXISTS channels;");
+
+    // 8. Rename new tables
+    await runQuery("ALTER TABLE channels_new RENAME TO channels;");
+    await runQuery("ALTER TABLE playlists_new RENAME TO playlists;");
+    await runQuery("ALTER TABLE uploads_new RENAME TO uploads;");
+
+    // 9. Recreate indexes
+    await runQuery("CREATE INDEX IF NOT EXISTS idx_channels_owner ON channels(owner_id);");
+    await runQuery("CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id);");
+    await runQuery("CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);");
+    await runQuery("CREATE INDEX IF NOT EXISTS idx_playlists_channel_owner ON playlists(owner_id, channel_id);");
+    await runQuery("CREATE INDEX IF NOT EXISTS idx_uploads_channel_owner ON uploads(owner_id, channel_id);");
+
+    // 10. Validate foreign key consistency
+    const fkErrors = await allQuery("PRAGMA foreign_key_check;");
+    if (fkErrors.length > 0) {
+      throw new Error(`Foreign key check failed during migration: ${JSON.stringify(fkErrors)}`);
+    }
+
+    await runQuery("COMMIT;");
+    console.log('[ClapClip SQLite Migration] Migration completed successfully.');
+  } catch (err) {
+    await runQuery("ROLLBACK;");
+    console.error('[ClapClip SQLite Migration Error] Migration failed and rolled back:', err);
+    throw err;
+  } finally {
+    await runQuery("PRAGMA foreign_keys = ON;");
+  }
+}
+
+/**
  * Creates channels, playlists, and uploads tables and runs migrations.
  */
 export async function initDatabase() {
-  // 1. Check if channels table exists and migrate to compound primary key (channel_id, owner_id) if needed
-  try {
-    const channelCols = await allQuery("PRAGMA table_info(channels)");
-    const hasOwnerCol = channelCols.some(c => c.name === 'owner_id');
-    const isCompoundPk = channelCols.filter(c => c.pk > 0).length >= 2;
+  // Check and run table rebuild migration if existing tables use old foreign keys or schemas
+  await migrateToCompositeForeignKeys();
 
-    if (channelCols.length > 0 && (!hasOwnerCol || !isCompoundPk)) {
-      console.log('[ClapClip SQLite Migration] Migrating channels table to include owner_id compound primary key...');
-      await runQuery(`
-        CREATE TABLE channels_v2 (
-          channel_id TEXT,
-          owner_id TEXT,
-          channel_name TEXT,
-          channel_avatar TEXT,
-          client_id TEXT,
-          client_secret TEXT,
-          access_token TEXT,
-          refresh_token TEXT,
-          expires_at INTEGER,
-          status TEXT DEFAULT 'connected',
-          created_at INTEGER,
-          PRIMARY KEY (channel_id, owner_id)
-        )
-      `);
-      if (hasOwnerCol) {
-        await runQuery(`
-          INSERT OR IGNORE INTO channels_v2 (channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
-          SELECT channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at FROM channels
-        `);
-      } else {
-        await runQuery(`
-          INSERT OR IGNORE INTO channels_v2 (channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
-          SELECT channel_id, NULL, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at FROM channels
-        `);
-      }
-      await runQuery("DROP TABLE channels;");
-      await runQuery("ALTER TABLE channels_v2 RENAME TO channels;");
-    }
-  } catch (err) {
-    console.error('[ClapClip SQLite Migration Error] channels migration:', err);
-  }
-
-  // 2. Check if playlists table exists and migrate to compound primary key (playlist_id, owner_id) if needed
-  try {
-    const playlistCols = await allQuery("PRAGMA table_info(playlists)");
-    const hasPlaylistOwner = playlistCols.some(c => c.name === 'owner_id');
-    const isPlaylistCompoundPk = playlistCols.filter(c => c.pk > 0).length >= 2;
-
-    if (playlistCols.length > 0 && (!hasPlaylistOwner || !isPlaylistCompoundPk)) {
-      console.log('[ClapClip SQLite Migration] Migrating playlists table to include owner_id compound primary key...');
-      await runQuery(`
-        CREATE TABLE playlists_v2 (
-          playlist_id TEXT,
-          channel_id TEXT,
-          owner_id TEXT,
-          title TEXT,
-          synced_at INTEGER,
-          PRIMARY KEY (playlist_id, owner_id)
-        )
-      `);
-      if (hasPlaylistOwner) {
-        await runQuery(`
-          INSERT OR IGNORE INTO playlists_v2 (playlist_id, channel_id, owner_id, title, synced_at)
-          SELECT playlist_id, channel_id, owner_id, title, synced_at FROM playlists
-        `);
-      } else {
-        await runQuery(`
-          INSERT OR IGNORE INTO playlists_v2 (playlist_id, channel_id, owner_id, title, synced_at)
-          SELECT playlist_id, channel_id, NULL, title, synced_at FROM playlists
-        `);
-      }
-      await runQuery("DROP TABLE playlists;");
-      await runQuery("ALTER TABLE playlists_v2 RENAME TO playlists;");
-    }
-  } catch (err) {
-    console.error('[ClapClip SQLite Migration Error] playlists migration:', err);
-  }
-
-  // 3. Check if uploads table exists and add owner_id if missing
-  try {
-    const uploadCols = await allQuery("PRAGMA table_info(uploads)");
-    if (uploadCols.length > 0 && !uploadCols.some(c => c.name === 'owner_id')) {
-      console.log('[ClapClip SQLite Migration] Adding owner_id column to uploads table...');
-      await runQuery("ALTER TABLE uploads ADD COLUMN owner_id TEXT;");
-    }
-  } catch (err) {
-    console.error('[ClapClip SQLite Migration Error] uploads migration:', err);
-  }
-
-  // Standard table definitions for fresh databases
+  // Fresh tables initialization with composite foreign keys
   await runQuery(`
     CREATE TABLE IF NOT EXISTS channels (
-      channel_id TEXT,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel_id TEXT NOT NULL,
       owner_id TEXT,
       channel_name TEXT,
       channel_avatar TEXT,
@@ -287,18 +394,20 @@ export async function initDatabase() {
       expires_at INTEGER,
       status TEXT DEFAULT 'connected',
       created_at INTEGER,
-      PRIMARY KEY (channel_id, owner_id)
+      UNIQUE(owner_id, channel_id)
     )
   `);
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS playlists (
-      playlist_id TEXT,
-      channel_id TEXT,
-      owner_id TEXT,
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      playlist_id TEXT NOT NULL,
+      channel_id TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
       title TEXT,
       synced_at INTEGER,
-      PRIMARY KEY (playlist_id, owner_id)
+      UNIQUE(owner_id, playlist_id),
+      FOREIGN KEY (owner_id, channel_id) REFERENCES channels(owner_id, channel_id) ON DELETE CASCADE
     )
   `);
 
@@ -310,12 +419,13 @@ export async function initDatabase() {
       start_time REAL,
       end_time REAL,
       playlist_id TEXT,
-      channel_id TEXT,
-      owner_id TEXT,
+      channel_id TEXT NOT NULL,
+      owner_id TEXT NOT NULL,
       status TEXT DEFAULT 'pending',
       error_message TEXT,
       youtube_video_id TEXT,
-      created_at INTEGER
+      created_at INTEGER,
+      FOREIGN KEY (owner_id, channel_id) REFERENCES channels(owner_id, channel_id) ON DELETE CASCADE
     )
   `);
 
@@ -323,6 +433,8 @@ export async function initDatabase() {
   await runQuery("CREATE INDEX IF NOT EXISTS idx_channels_owner ON channels(owner_id);");
   await runQuery("CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id);");
   await runQuery("CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);");
+  await runQuery("CREATE INDEX IF NOT EXISTS idx_playlists_channel_owner ON playlists(owner_id, channel_id);");
+  await runQuery("CREATE INDEX IF NOT EXISTS idx_uploads_channel_owner ON uploads(owner_id, channel_id);");
 }
 
 /**
@@ -437,8 +549,12 @@ export async function savePlaylists(channelId, ownerId, playlists) {
   const now = Date.now();
   for (const playlist of playlists) {
     await runQuery(`
-      INSERT OR REPLACE INTO playlists (playlist_id, channel_id, owner_id, title, synced_at)
+      INSERT INTO playlists (playlist_id, channel_id, owner_id, title, synced_at)
       VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(owner_id, playlist_id) DO UPDATE SET
+        channel_id = excluded.channel_id,
+        title = excluded.title,
+        synced_at = excluded.synced_at
     `, [playlist.id, channelId, ownerId, playlist.title, now]);
   }
 }
@@ -448,6 +564,9 @@ export async function savePlaylists(channelId, ownerId, playlists) {
  */
 export async function createUploadLog(videoData) {
   const { videoId, title, startTime, endTime, playlistId, channelId, ownerId = null } = videoData;
+  if (!ownerId) {
+    throw new Error('createUploadLog requires ownerId for multi-tenant isolation and foreign key integrity.');
+  }
   const now = Date.now();
   const result = await runQuery(`
     INSERT INTO uploads (video_id, title, start_time, end_time, playlist_id, channel_id, owner_id, status, created_at)
