@@ -7,32 +7,24 @@ import { getOrCreateSessionId, signSessionId } from '../middleware/auth.js';
 const router = Router();
 
 /**
- * Resolves the canonical base URL of the ClapClip application.
- * Honors APP_BASE_URL env, with production fallback to https://clapclip-lordwillprovide.vercel.app
- * and local development fallback. Never uses VERCEL_URL.
+ * Resolves the canonical base URL of the ClapClip application in ONE place.
+ * Strictly uses process.env.APP_BASE_URL or fallback 'http://localhost:5173'.
+ * Never uses VERCEL_URL or the request Host header.
  */
-export function getAppBaseUrl(req) {
-  if (process.env.APP_BASE_URL) {
-    return process.env.APP_BASE_URL.replace(/\/+$/, '');
-  }
-  if (process.env.FRONTEND_URL) {
-    return process.env.FRONTEND_URL.replace(/\/+$/, '');
-  }
-  if (process.env.NODE_ENV === 'production') {
-    return 'https://clapclip-lordwillprovide.vercel.app';
-  }
-  return req ? `${req.protocol}://${req.get('host')}` : 'http://localhost:5173';
+export function getAppBaseUrl() {
+  const BASE_URL = process.env.APP_BASE_URL || 'http://localhost:5173';
+  return BASE_URL.replace(/\/+$/, '');
 }
 
 /**
- * Resolves the Google OAuth redirect URI
+ * Resolves the Google OAuth redirect URI in ONE place:
+ * const BASE_URL = process.env.APP_BASE_URL || 'http://localhost:5173';
+ * redirect_uri = `${BASE_URL}/api/callback`;
+ * Used identically in /api/auth AND in the token exchange in /api/callback.
  */
-export function getRedirectUri(req) {
-  if (process.env.GOOGLE_REDIRECT_URI) {
-    return process.env.GOOGLE_REDIRECT_URI;
-  }
-  const base = getAppBaseUrl(req);
-  return `${base}/api/callback`;
+export function getRedirectUri() {
+  const BASE_URL = getAppBaseUrl();
+  return `${BASE_URL}/api/callback`;
 }
 
 /**
@@ -66,7 +58,7 @@ router.get('/', (req, res) => {
   const stateSig = crypto.createHmac('sha256', stateSecret).update(rawState).digest('base64url');
   const stateParam = `${rawState}.${stateSig}`;
 
-  const redirectUri = getRedirectUri(req);
+  const redirectUri = getRedirectUri();
 
   const scopes = [
     'https://www.googleapis.com/auth/youtube.upload',
@@ -153,8 +145,8 @@ export async function handleOAuthCallback(req, res) {
     throw new Error('Google OAuth credentials not found (missing client ID or client secret)');
   }
 
-  const redirectUri = getRedirectUri(req);
-  const appBaseUrl = getAppBaseUrl(req);
+  const redirectUri = getRedirectUri();
+  const appBaseUrl = getAppBaseUrl();
 
   // Exchange authorization code for token
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {

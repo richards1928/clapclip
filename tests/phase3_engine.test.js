@@ -750,11 +750,29 @@ async function runPhase3Tests() {
       assert.strictEqual(getRedirectUri(), 'https://clapclip-lordwillprovide.vercel.app/api/callback');
 
       delete process.env.APP_BASE_URL;
-      delete process.env.FRONTEND_URL;
-      const prodEnv = process.env.NODE_ENV;
-      process.env.NODE_ENV = 'production';
-      assert.strictEqual(getAppBaseUrl(), 'https://clapclip-lordwillprovide.vercel.app');
-      process.env.NODE_ENV = prodEnv;
+      assert.strictEqual(getAppBaseUrl(), 'http://localhost:5173');
+      assert.strictEqual(getRedirectUri(), 'http://localhost:5173/api/callback');
+
+      // Test GET /api/debug-oauth endpoint
+      process.env.APP_BASE_URL = 'https://clapclip-lordwillprovide.vercel.app';
+      const testApp = createApp();
+      let debugStatus = 0;
+      let debugBody = null;
+      const mockDebugRes = {
+        setHeader: () => {},
+        status: (s) => { debugStatus = s; return mockDebugRes; },
+        json: (b) => { if (!debugStatus) debugStatus = 200; debugBody = b; return mockDebugRes; },
+        end: () => mockDebugRes
+      };
+      testApp.handle({
+        method: 'GET',
+        url: '/api/debug-oauth',
+        headers: {},
+        socket: { remoteAddress: '127.0.0.1' }
+      }, mockDebugRes);
+      assert.strictEqual(debugStatus, 200);
+      assert.strictEqual(debugBody.redirectUri, 'https://clapclip-lordwillprovide.vercel.app/api/callback');
+      console.log('✓ GET /api/debug-oauth responds with { redirectUri }.');
     } finally {
       process.env.APP_BASE_URL = oldAppBase;
     }

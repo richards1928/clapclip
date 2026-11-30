@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import healthRouter from './health.js';
 import configRouter from './config.js';
-import authRouter, { callbackRouter } from './auth.js';
+import authRouter, { callbackRouter, getRedirectUri } from './auth.js';
 import channelsRouter from './channels.js';
 import playlistsRouter from './playlists.js';
 import uploadsRouter from './uploads.js';
@@ -20,5 +20,10 @@ apiRouter.use('/uploads', uploadsRouter);
 apiRouter.use('/upload-youtube', uploadsRouter);
 apiRouter.use('/download', downloadRouter);
 apiRouter.use('/clips', clipsRouter);
+
+// Temporary debug endpoint to confirm live redirect URI after deploying
+apiRouter.get('/debug-oauth', (req, res) => {
+  res.json({ redirectUri: getRedirectUri() });
+});
 
 export default apiRouter;
