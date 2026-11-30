@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://forestry-beauty-europe-printer.trycloudflare.com/api/:path*"
+      "destination": "https://ratings-hypothetical-spray-train.trycloudflare.com/api/:path*"
     },
     {
       "source": "/(.*)",
