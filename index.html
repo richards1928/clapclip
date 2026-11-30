@@ -487,6 +487,29 @@
                           </select>
                         </div>
 
+                        <!-- Brand Account & Connected Channel Info Preview -->
+                        <div id="channel-connected-preview" class="channel-connected-pill hidden">
+                          <img id="connected-channel-avatar" class="channel-pill-avatar" src="" alt="Channel Avatar">
+                          <div class="channel-pill-meta">
+                            <span id="connected-channel-name" class="channel-pill-name">Connected Channel</span>
+                            <span class="channel-pill-badge">Connected</span>
+                          </div>
+                        </div>
+
+                        <!-- One-Tap Reconnect Alert Banner for invalid_grant / revoked tokens -->
+                        <div id="channel-reconnect-banner" class="channel-reconnect-alert hidden">
+                          <div class="reconnect-alert-content">
+                            <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
+                            <div class="reconnect-alert-text">
+                              <strong>Channel Needs Reconnect</strong>
+                              <span>Authorization expired or revoked. Tap below to reconnect.</span>
+                            </div>
+                          </div>
+                          <button type="button" id="reconnect-channel-btn" class="btn btn-warning btn-sm btn-full-mobile">
+                            <span>Reconnect Channel</span>
+                          </button>
+                        </div>
+
                         <div class="form-group hidden" id="playlist-group">
                           <div class="label-with-action">
                             <label for="upload-playlist-select">Target Playlist</label>
@@ -497,6 +520,16 @@
                           </div>
                           <select id="upload-playlist-select" class="form-select">
                             <option value="">No Playlist (Upload Only)</option>
+                          </select>
+                        </div>
+
+                        <!-- Privacy Selector: Public / Unlisted / Private (Default Unlisted) -->
+                        <div class="form-group hidden" id="privacy-group">
+                          <label for="upload-privacy-select">Video Privacy</label>
+                          <select id="upload-privacy-select" class="form-select">
+                            <option value="unlisted" selected>Unlisted (Only people with link can view - Default)</option>
+                            <option value="public">Public (Anyone can search and view)</option>
+                            <option value="private">Private (Only you can view)</option>
                           </select>
                         </div>
 
@@ -752,6 +785,78 @@
             <button type="button" id="confirm-modal-action-btn" class="btn btn-danger">Confirm</button>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- 4. Upload Success Card / Modal -->
+    <div id="upload-success-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="upload-success-title">
+      <div class="modal-container modal-container-sm text-center">
+        <div class="success-icon-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
+        </div>
+        <h3 id="upload-success-title" class="success-card-heading">Uploaded to YouTube!</h3>
+        <p class="success-card-subtitle">Your clip is live and ready on your channel.</p>
+        
+        <div class="success-card-meta">
+          <div class="success-meta-row">
+            <span class="meta-label">Title</span>
+            <span id="upload-success-video-title" class="meta-value">Video Title</span>
+          </div>
+          <div id="upload-success-playlist-row" class="success-meta-row hidden">
+            <span class="meta-label">Playlist</span>
+            <span id="upload-success-playlist-name" class="meta-value">Playlist Name</span>
+          </div>
+          <div class="success-meta-row">
+            <span class="meta-label">Visibility</span>
+            <span id="upload-success-privacy-label" class="meta-value">Unlisted</span>
+          </div>
+        </div>
+
+        <div class="success-card-actions">
+          <a id="upload-success-open-btn" href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-full-width">
+            <svg class="btn-icon" viewBox="0 0 24 24" fill="currentColor"><path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>
+            <span>Open on YouTube</span>
+          </a>
+          <button type="button" id="upload-success-done-btn" class="btn btn-secondary btn-full-width">
+            <span>Done</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. Create New Playlist Modal -->
+    <div id="new-playlist-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="new-playlist-modal-title">
+      <div class="modal-container modal-container-sm">
+        <div class="modal-header">
+          <h3 id="new-playlist-modal-title">Create New Playlist</h3>
+          <button type="button" id="new-playlist-close-btn" class="btn-close" aria-label="Cancel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="new-playlist-title-input">Playlist Name</label>
+            <input type="text" id="new-playlist-title-input" class="form-input" placeholder="e.g. Favorite Clips, Highlights..." maxlength="150">
+          </div>
+          <div class="modal-actions-row">
+            <button type="button" id="new-playlist-cancel-btn" class="btn btn-secondary">Cancel</button>
+            <button type="button" id="new-playlist-submit-btn" class="btn btn-primary">Create Playlist</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. Friendly Full-Screen Server Offline Overlay -->
+    <div id="server-offline-overlay" class="offline-fullscreen-overlay hidden" role="alert" aria-live="assertive">
+      <div class="offline-fullscreen-card">
+        <div class="offline-icon-circle">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="1" y1="1" x2="23" y2="23"></line><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55"></path><path d="M5 12.55a10.94 10.94 0 0 1 5.17-2.39"></path><path d="M10.71 5.05A16 16 0 0 1 22.58 9"></path><path d="M1.42 9a15.91 15.91 0 0 1 4.7-2.88"></path><path d="M8.53 16.11a6 6 0 0 1 6.95 0"></path><line x1="12" y1="20" x2="12.01" y2="20"></line></svg>
+        </div>
+        <h2>ClapClip server is offline right now</h2>
+        <p>Please try again in a few moments. If running locally, make sure your computer or tunnel is active.</p>
+        <button type="button" id="offline-overlay-retry-btn" class="btn btn-primary btn-full-width">
+          <span>Check Connection Again</span>
+        </button>
       </div>
     </div>
 

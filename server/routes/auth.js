@@ -93,7 +93,7 @@ router.get('/', (req, res) => {
     `&response_type=code` +
     `&scope=${encodeURIComponent(scopes)}` +
     `&access_type=offline` +
-    `&prompt=consent` +
+    `&prompt=${encodeURIComponent('consent select_account')}` +
     `&state=${encodeURIComponent(stateParam)}`;
 
   res.redirect(authUrl);

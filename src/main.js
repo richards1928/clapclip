@@ -340,6 +340,7 @@ export async function checkServerHealth() {
 export function setServerOnlineState(online) {
   isServerOnline = online;
   const banner = document.getElementById('server-offline-banner');
+  const fullscreenOverlay = document.getElementById('server-offline-overlay');
   const statusPill = document.querySelector('.studio-status-pill');
   const statusDot = statusPill?.querySelector('.status-dot');
   const statusText = statusPill?.querySelector('.status-text');
@@ -355,6 +356,7 @@ export function setServerOnlineState(online) {
 
   if (online) {
     if (banner) banner.classList.add('hidden');
+    if (fullscreenOverlay) fullscreenOverlay.classList.add('hidden');
     if (statusPill) statusPill.classList.remove('offline');
     if (statusDot) statusDot.classList.remove('offline');
     if (statusText) statusText.textContent = 'Studio Engine Active';
@@ -370,6 +372,7 @@ export function setServerOnlineState(online) {
     });
   } else {
     if (banner) banner.classList.remove('hidden');
+    if (fullscreenOverlay) fullscreenOverlay.classList.remove('hidden');
     if (statusPill) statusPill.classList.add('offline');
     if (statusDot) statusDot.classList.add('offline');
     if (statusText) statusText.textContent = 'Server Offline';
@@ -512,7 +515,89 @@ function setupEventListeners() {
       if (channelId && channelId !== 'none' && channelId !== 'connect') {
         await loadPlaylistsForChannel(channelId, true);
         showToast('Playlists refreshed from YouTube', 'success', 2500);
+      } else {
+        showToast('Please select a connected YouTube channel first.', 'info');
       }
+    });
+  }
+
+  // Playlist selection change listener (+ New Playlist detection)
+  uploadPlaylistSelect.addEventListener('change', () => {
+    if (uploadPlaylistSelect.value === '__new__') {
+      const channelId = uploadChannelSelect.value;
+      if (!channelId || channelId === 'none' || channelId === 'connect') {
+        showToast('Please select a connected YouTube channel first.', 'info');
+        uploadPlaylistSelect.value = '';
+        return;
+      }
+      const modal = document.getElementById('new-playlist-modal');
+      const input = document.getElementById('new-playlist-title-input');
+      if (modal && input) {
+        input.value = '';
+        modal.classList.remove('hidden');
+        input.focus();
+      }
+    } else {
+      previousPlaylistValue = uploadPlaylistSelect.value;
+    }
+  });
+
+  // Reconnect Channel button listener
+  const reconnectBtn = document.getElementById('reconnect-channel-btn');
+  if (reconnectBtn) {
+    reconnectBtn.addEventListener('click', handleTriggerOAuth);
+  }
+
+  // Upload Success Card Done button
+  const uploadSuccessDoneBtn = document.getElementById('upload-success-done-btn');
+  if (uploadSuccessDoneBtn) {
+    uploadSuccessDoneBtn.addEventListener('click', () => {
+      document.getElementById('upload-success-modal')?.classList.add('hidden');
+    });
+  }
+
+  // Create New Playlist Modal Listeners
+  const newPlaylistSubmitBtn = document.getElementById('new-playlist-submit-btn');
+  if (newPlaylistSubmitBtn) {
+    newPlaylistSubmitBtn.addEventListener('click', handleCreateNewPlaylist);
+  }
+
+  const newPlaylistCloseBtn = document.getElementById('new-playlist-close-btn');
+  const newPlaylistCancelBtn = document.getElementById('new-playlist-cancel-btn');
+  const closeNewPlaylistModal = () => {
+    document.getElementById('new-playlist-modal')?.classList.add('hidden');
+    if (uploadPlaylistSelect.value === '__new__') {
+      uploadPlaylistSelect.value = previousPlaylistValue || '';
+    }
+  };
+  if (newPlaylistCloseBtn) newPlaylistCloseBtn.addEventListener('click', closeNewPlaylistModal);
+  if (newPlaylistCancelBtn) newPlaylistCancelBtn.addEventListener('click', closeNewPlaylistModal);
+
+  // Full-Screen Offline Overlay Retry Button Listener
+  const offlineRetryBtn = document.getElementById('offline-overlay-retry-btn');
+  if (offlineRetryBtn) {
+    offlineRetryBtn.addEventListener('click', async () => {
+      offlineRetryBtn.disabled = true;
+      const span = offlineRetryBtn.querySelector('span');
+      if (span) span.textContent = 'Checking...';
+      const isOnline = await checkServerHealth();
+      if (isOnline) {
+        showToast('Connected to ClapClip server!', 'success');
+      } else {
+        showToast('Server is still offline. Please try again shortly.', 'info');
+      }
+      offlineRetryBtn.disabled = false;
+      if (span) span.textContent = 'Check Connection Again';
+    });
+  }
+
+  // Privacy Selector initialization
+  const privacySelect = document.getElementById('upload-privacy-select');
+  if (privacySelect) {
+    const savedPrivacy = localStorage.getItem('clapclip_upload_privacy') || 'unlisted';
+    privacySelect.value = savedPrivacy;
+    privacySelect.addEventListener('change', (e) => {
+      localStorage.setItem('clapclip_upload_privacy', e.target.value);
     });
   }
 
@@ -674,11 +759,15 @@ function processURLParameters() {
       } catch (e) { /* ignore */ }
     }
 
-    showToast(`Successfully authorized channel: ${channelName}`, 'success');
+    showToast(`Successfully connected: ${channelName}! Syncing playlists...`, 'success', 3500);
     loadConnectedChannels().then(() => {
       if (channelId && uploadChannelSelect) {
         uploadChannelSelect.value = channelId;
         handleChannelSelectChange();
+        // Automatically sync that channel's playlists from YouTube immediately
+        loadPlaylistsForChannel(channelId, true).then(() => {
+          showToast(`Playlists ready for ${channelName}!`, 'success', 2500);
+        });
       }
     });
 
@@ -1843,38 +1932,142 @@ async function loadUploadLogs() {
   }
 }
 
+// Format technical errors into short, friendly plain-English messages for users
+export function formatUserErrorMessage(err) {
+  if (!err) return 'An unexpected error occurred. Please try again.';
+  const raw = (typeof err === 'string' ? err : (err.message || err.error || '')).toString();
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('channel_reconnect_required') || lower.includes('invalid_grant') || lower.includes('reconnect')) {
+    return 'Your YouTube channel connection expired or was revoked. Please tap Reconnect below.';
+  }
+  if (lower.includes('quotaexceeded') || lower.includes('quota')) {
+    return 'YouTube daily upload limit reached for today. Google resets this every 24 hours. Please try again tomorrow.';
+  }
+  if (lower.includes('sqlite') || lower.includes('constraint') || lower.includes('foreign key')) {
+    return 'Database temporary issue. Please try again.';
+  }
+  if (lower.includes('econnrefused') || lower.includes('failed to fetch') || lower.includes('networkerror')) {
+    return 'Could not connect to the ClapClip server. Please check your internet connection.';
+  }
+  if (lower.includes('insufficientpermissions') || lower.includes('insufficientscope')) {
+    return 'ClapClip needs permission to upload to your channel. Please reconnect and check all permissions.';
+  }
+  if (lower.includes('playlistnotfound')) {
+    return 'The selected playlist was not found on your channel. Please refresh your playlists.';
+  }
+
+  // Remove technical prefixes and strip raw JSON/code
+  let clean = raw.replace(/^Error:\s*/i, '').replace(/^[A-Z_]+:\s*/, '');
+  if (!clean.includes('{') && !clean.includes('at ') && clean.length < 150) {
+    return clean;
+  }
+
+  return 'Operation failed. Please try again.';
+}
+
+// Show the upload success card modal
+function showUploadSuccessCard(job, clipData) {
+  const modal = document.getElementById('upload-success-modal');
+  if (!modal) return;
+
+  const titleEl = document.getElementById('upload-success-video-title');
+  const playlistRow = document.getElementById('upload-success-playlist-row');
+  const playlistNameEl = document.getElementById('upload-success-playlist-name');
+  const privacyLabelEl = document.getElementById('upload-success-privacy-label');
+  const openBtn = document.getElementById('upload-success-open-btn');
+
+  if (titleEl) {
+    titleEl.textContent = job.title || clipData?.title || 'YouTube Clip';
+  }
+
+  const plName = job.playlistName || (uploadPlaylistSelect.value && uploadPlaylistSelect.options[uploadPlaylistSelect.selectedIndex]?.text);
+  if (playlistRow && plName && !plName.startsWith('No playlist') && !plName.startsWith('+ New')) {
+    playlistRow.classList.remove('hidden');
+    if (playlistNameEl) playlistNameEl.textContent = plName;
+  } else if (playlistRow) {
+    playlistRow.classList.add('hidden');
+  }
+
+  const privacyVal = document.getElementById('upload-privacy-select')?.value || localStorage.getItem('clapclip_upload_privacy') || 'unlisted';
+  if (privacyLabelEl) {
+    privacyLabelEl.textContent = privacyVal.charAt(0).toUpperCase() + privacyVal.slice(1);
+  }
+
+  if (openBtn && job.videoUrl) {
+    openBtn.href = job.videoUrl;
+  }
+
+  modal.classList.remove('hidden');
+}
+
+let previousPlaylistValue = '';
+
 // Handle changes on YouTube Channel Dropdown select
 function handleChannelSelectChange() {
   const val = uploadChannelSelect.value;
   const labelSpan = saveClipBtn.querySelector('span');
   const ackGroup = document.getElementById('copyright-ack-group');
+  const previewPill = document.getElementById('channel-connected-preview');
+  const avatarImg = document.getElementById('connected-channel-avatar');
+  const nameSpan = document.getElementById('connected-channel-name');
+  const reconnectBanner = document.getElementById('channel-reconnect-banner');
+  const privacyGroup = document.getElementById('privacy-group');
 
   if (val === 'connect') {
     authModal.classList.remove('hidden');
     uploadChannelSelect.value = 'none';
     playlistGroup.classList.add('hidden');
+    if (privacyGroup) privacyGroup.classList.add('hidden');
+    if (previewPill) previewPill.classList.add('hidden');
+    if (reconnectBanner) reconnectBanner.classList.add('hidden');
     if (ackGroup) ackGroup.classList.add('hidden');
     if (labelSpan) labelSpan.textContent = 'Save Clip to Library';
+    saveClipBtn.disabled = false;
     return;
   }
 
   if (val === 'none') {
     playlistGroup.classList.add('hidden');
+    if (privacyGroup) privacyGroup.classList.add('hidden');
+    if (previewPill) previewPill.classList.add('hidden');
+    if (reconnectBanner) reconnectBanner.classList.add('hidden');
     if (ackGroup) ackGroup.classList.add('hidden');
     if (labelSpan) labelSpan.textContent = 'Save Clip to Library';
+    saveClipBtn.disabled = false;
   } else {
     playlistGroup.classList.remove('hidden');
+    if (privacyGroup) privacyGroup.classList.remove('hidden');
     if (ackGroup && localStorage.getItem('clapclip_copyright_ack') !== 'true') {
       ackGroup.classList.remove('hidden');
     }
     if (labelSpan) labelSpan.textContent = 'Save & Upload to YouTube';
+
+    // Show connected channel preview (for Brand Account clarity)
+    const selectedChannel = connectedChannels.find(c => c.channelId === val);
+    if (selectedChannel) {
+      if (previewPill) previewPill.classList.remove('hidden');
+      if (nameSpan) nameSpan.textContent = selectedChannel.channelName;
+      if (avatarImg) avatarImg.src = selectedChannel.channelAvatar || 'https://via.placeholder.com/38';
+
+      // Check if channel status indicates reconnect is required
+      if (selectedChannel.status === 'reconnect_required') {
+        if (reconnectBanner) reconnectBanner.classList.remove('hidden');
+        saveClipBtn.disabled = true;
+        if (labelSpan) labelSpan.textContent = 'Reconnect Channel to Upload';
+      } else {
+        if (reconnectBanner) reconnectBanner.classList.add('hidden');
+        saveClipBtn.disabled = false;
+      }
+    }
+
     loadPlaylistsForChannel(val);
   }
 }
 
 // Load Playlists from YouTube API cache/sync for chosen channel
 async function loadPlaylistsForChannel(channelId, forceSync = false) {
-  uploadPlaylistSelect.innerHTML = '<option value="">Loading playlists...</option>';
+  uploadPlaylistSelect.innerHTML = '<option value="">Loading playlists from YouTube...</option>';
   uploadPlaylistSelect.disabled = true;
 
   try {
@@ -1888,24 +2081,109 @@ async function loadPlaylistsForChannel(channelId, forceSync = false) {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
+      if (errData.error === 'CHANNEL_RECONNECT_REQUIRED' || res.status === 401) {
+        const reconnectBanner = document.getElementById('channel-reconnect-banner');
+        if (reconnectBanner) reconnectBanner.classList.remove('hidden');
+        saveClipBtn.disabled = true;
+      }
       throw new Error(errData.message || errData.error || 'Server failed to retrieve playlists.');
     }
 
     const data = await res.json();
-    uploadPlaylistSelect.innerHTML = '<option value="">No Playlist (Upload Only)</option>';
-    
+    uploadPlaylistSelect.innerHTML = '';
+
+    // 1. "No playlist" option
+    const noPlOpt = document.createElement('option');
+    noPlOpt.value = '';
+    noPlOpt.textContent = 'No playlist (Upload standalone video)';
+    uploadPlaylistSelect.appendChild(noPlOpt);
+
+    // 2. All playlists from channel (including private/unlisted)
     (data.playlists || []).forEach(p => {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = p.title;
+      const privacyTag = p.privacy === 'private' ? ' [Private]' : (p.privacy === 'unlisted' ? ' [Unlisted]' : '');
+      opt.textContent = `${p.title}${privacyTag}`;
       uploadPlaylistSelect.appendChild(opt);
     });
 
+    // 3. "+ New Playlist" option
+    const newPlOpt = document.createElement('option');
+    newPlOpt.value = '__new__';
+    newPlOpt.textContent = '+ New Playlist...';
+    uploadPlaylistSelect.appendChild(newPlOpt);
+
     uploadPlaylistSelect.disabled = false;
+    previousPlaylistValue = uploadPlaylistSelect.value;
 
   } catch (err) {
     console.error('Failed to load playlists:', err);
-    uploadPlaylistSelect.innerHTML = '<option value="">Failed to load playlists</option>';
+    uploadPlaylistSelect.innerHTML = `
+      <option value="">No playlist (Upload standalone video)</option>
+      <option value="__new__">+ New Playlist...</option>
+    `;
+    uploadPlaylistSelect.disabled = false;
+    showToast(formatUserErrorMessage(err), 'error');
+  }
+}
+
+// Handle creating a new playlist from the modal
+async function handleCreateNewPlaylist() {
+  const channelId = uploadChannelSelect.value;
+  const input = document.getElementById('new-playlist-title-input');
+  const submitBtn = document.getElementById('new-playlist-submit-btn');
+  const modal = document.getElementById('new-playlist-modal');
+  const title = input ? input.value.trim() : '';
+
+  if (!title) {
+    showToast('Please enter a name for the new playlist.', 'error');
+    return;
+  }
+
+  const originalText = submitBtn.textContent;
+  submitBtn.textContent = 'Creating...';
+  submitBtn.disabled = true;
+
+  try {
+    const privacy = document.getElementById('upload-privacy-select')?.value || 'unlisted';
+    const res = await fetch(apiUrl('/api/playlists/create'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channelId, title, privacyStatus: privacy }),
+      credentials: 'include'
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.message || errData.error || 'Failed to create playlist.');
+    }
+
+    const data = await res.json();
+    const createdPl = data.playlist;
+
+    // Insert new playlist option before '__new__' option
+    const newOpt = document.createElement('option');
+    newOpt.value = createdPl.id;
+    newOpt.textContent = `${createdPl.title}`;
+
+    const newOptionEl = uploadPlaylistSelect.querySelector('option[value="__new__"]');
+    if (newOptionEl) {
+      uploadPlaylistSelect.insertBefore(newOpt, newOptionEl);
+    } else {
+      uploadPlaylistSelect.appendChild(newOpt);
+    }
+
+    uploadPlaylistSelect.value = createdPl.id;
+    previousPlaylistValue = createdPl.id;
+
+    if (modal) modal.classList.add('hidden');
+    showToast(`Created playlist "${createdPl.title}"!`, 'success');
+
+  } catch (err) {
+    showToast(formatUserErrorMessage(err), 'error');
+  } finally {
+    submitBtn.textContent = originalText;
+    submitBtn.disabled = false;
   }
 }
 
@@ -1942,12 +2220,16 @@ function handleOAuthMessage(event) {
 
   if (event.data && event.data.type === 'YOUTUBE_AUTH_SUCCESS') {
     const authData = event.data.data;
-    showToast(`Successfully authorized channel: ${authData.channelName}`, 'success');
+    showToast(`Successfully connected: ${authData.channelName}! Syncing playlists...`, 'success', 3500);
     authModal.classList.add('hidden');
     
     loadConnectedChannels().then(() => {
       uploadChannelSelect.value = authData.channelId;
       handleChannelSelectChange();
+      // Automatically sync playlists
+      loadPlaylistsForChannel(authData.channelId, true).then(() => {
+        showToast(`Playlists ready for ${authData.channelName}!`, 'success', 2500);
+      });
     });
   }
 }
@@ -2087,6 +2369,9 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
   setUploadWarning(true);
 
   try {
+    const privacyEl = document.getElementById('upload-privacy-select');
+    const chosenPrivacy = privacyEl?.value || localStorage.getItem('clapclip_upload_privacy') || 'unlisted';
+
     const payload = {
       jobId: activeClipJobId || undefined,
       v: activePlayer ? activePlayer.currentVideoId : (clipData.videoId || undefined),
@@ -2096,7 +2381,7 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
       description: clipData.description,
       playlistId: (playlistId && playlistId !== 'none') ? playlistId : undefined,
       channelId: channelId,
-      privacyStatus: 'private' // Safety default
+      privacyStatus: chosenPrivacy
     };
 
     const res = await fetch(apiUrl('/api/uploads'), {
@@ -2128,8 +2413,10 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
     setButtonsActiveJobState(false);
     localStorage.removeItem('clapclip_active_upload_job');
 
+    const friendlyError = formatUserErrorMessage(err);
+
     if (spinner) spinner.classList.add('hidden');
-    if (stageText) stageText.textContent = err.message || 'Upload failed.';
+    if (stageText) stageText.textContent = friendlyError;
     if (readyActions) readyActions.classList.remove('hidden');
     if (retryBtn) {
       retryBtn.classList.remove('hidden');
@@ -2139,15 +2426,17 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
       };
     }
 
-    if (err.code === 'CHANNEL_RECONNECT_REQUIRED' || (err.message && err.message.toLowerCase().includes('reconnect'))) {
+    if (err.code === 'CHANNEL_RECONNECT_REQUIRED' || (err.message && (err.message.toLowerCase().includes('reconnect') || err.message.toLowerCase().includes('invalid_grant')))) {
+      const banner = document.getElementById('channel-reconnect-banner');
+      if (banner) banner.classList.remove('hidden');
       showToast(
-        `YouTube token expired: ${err.message}<br><button type="button" class="btn btn-xs btn-primary" style="margin-top:6px;" onclick="document.getElementById('auth-modal').classList.remove('hidden')">Reconnect Channel</button>`,
+        `Your YouTube connection expired.<br><button type="button" class="btn btn-xs btn-primary" style="margin-top:6px;" onclick="document.getElementById('auth-modal').classList.remove('hidden')">Reconnect Channel</button>`,
         'error',
         12000,
         err.details
       );
     } else {
-      showToast(`YouTube Upload Error: ${err.message}`, 'error', 8000, err.details);
+      showToast(friendlyError, 'error', 8000, err.details);
     }
   } finally {
     saveClipBtn.classList.remove('loading');
@@ -2250,6 +2539,9 @@ function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
 
           loadUploadLogs();
 
+          // Show dedicated foolproof upload success modal
+          showUploadSuccessCard(job, clipData);
+
           let successMsg = `Successfully uploaded to YouTube!<br><a href="${job.videoUrl}" target="_blank" style="color:var(--color-orange);text-decoration:underline;font-weight:600;">View on YouTube</a>`;
           if (job.playlistUrl) {
             successMsg += ` &bull; <a href="${job.playlistUrl}" target="_blank" style="color:var(--color-blue);text-decoration:underline;font-weight:600;">Open playlist</a>`;
@@ -2268,8 +2560,10 @@ function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
           setButtonsActiveJobState(false);
           localStorage.removeItem('clapclip_active_upload_job');
 
+          const friendlyError = formatUserErrorMessage(job.error);
+
           if (spinner) spinner.classList.add('hidden');
-          if (stageText) stageText.textContent = job.error || 'YouTube upload failed.';
+          if (stageText) stageText.textContent = friendlyError;
           if (readyActions) readyActions.classList.remove('hidden');
           if (retryBtn) {
             retryBtn.classList.remove('hidden');
@@ -2279,7 +2573,13 @@ function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
             };
           }
 
-          const err = new Error(job.error || 'YouTube upload failed.');
+          if (job.error && (job.error.toLowerCase().includes('reconnect') || job.error.toLowerCase().includes('invalid_grant'))) {
+            const banner = document.getElementById('channel-reconnect-banner');
+            if (banner) banner.classList.remove('hidden');
+          }
+
+          showToast(friendlyError, 'error', 8000);
+          const err = new Error(friendlyError);
           err.details = job.details;
           reject(err);
         }

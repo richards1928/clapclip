@@ -56,6 +56,9 @@ router.get('/:uploadId/status', requireAuth, (req, res) => {
     status: job.status,
     stage: job.stage,
     progress: job.progress,
+    title: job.title,
+    playlistId: job.playlistId,
+    playlistName: job.playlistName,
     error: job.error,
     details: job.details,
     videoUrl: job.videoUrl,
@@ -104,6 +107,9 @@ router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
   const uploadJob = {
     uploadId,
     ownerId,
+    title: effectiveTitle,
+    playlistId: (playlistId && playlistId !== 'none') ? playlistId : null,
+    playlistName: null,
     status: 'running',
     stage: 'Preparing video...',
     progress: 2,
@@ -129,7 +135,7 @@ router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
         title: effectiveTitle,
         startTime: effectiveStart,
         endTime: effectiveEnd,
-        playlistId: (playlistId && playlistId !== 'none') ? playlistId : null,
+        playlistId: uploadJob.playlistId,
         channelId,
         ownerId
       });
@@ -154,7 +160,7 @@ router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
       }
 
       // 4. Upload file to YouTube using Resumable Upload (5% -> 95%)
-      const targetPrivacy = (privacyStatus === 'unlisted') ? 'unlisted' : 'private';
+      const targetPrivacy = ['public', 'unlisted', 'private'].includes(privacyStatus) ? privacyStatus : 'unlisted';
       console.log(`[UploadJob:${uploadId}] Uploading clip to YouTube via resumable protocol: ${outputPath} (privacy=${targetPrivacy})`);
 
       uploadJob.stage = 'Uploading to YouTube...';
@@ -192,6 +198,15 @@ router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
         uploadJob.lastProgressAt = Date.now();
         await assignVideoToPlaylist(accessToken, newVideoId, playlistId);
         finalPlaylistUrl = `https://www.youtube.com/playlist?list=${playlistId}`;
+
+        // Retrieve cached playlist title for success card
+        try {
+          const cachedPlaylists = await db.getCachedPlaylists(channelId, ownerId);
+          const matched = cachedPlaylists.find(p => p.id === playlistId);
+          if (matched) {
+            uploadJob.playlistName = matched.title;
+          }
+        } catch (e) { /* ignore */ }
       }
 
       // 7. Update database record to completed

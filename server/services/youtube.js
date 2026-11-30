@@ -49,15 +49,28 @@ export function parseYouTubeApiError(status, errText) {
     return new AppError(
       'CHANNEL_RECONNECT_REQUIRED',
       401,
-      'YouTube channel authentication expired or revoked. Please reconnect your channel.',
+      'YouTube channel authorization expired or was revoked. Please reconnect your YouTube channel.',
       errText
     );
+  }
+
+  // Extract clean plain-English error message from Google API response if available
+  let friendlyMsg = 'YouTube encountered an unexpected error while processing your request. Please try again.';
+  try {
+    const parsed = JSON.parse(errText);
+    if (parsed.error && parsed.error.message) {
+      friendlyMsg = parsed.error.message;
+    }
+  } catch (e) {
+    if (errText && errText.length < 120 && !errText.includes('{')) {
+      friendlyMsg = errText;
+    }
   }
 
   return new AppError(
     'YOUTUBE_API_ERROR',
     status >= 400 && status < 500 ? status : 500,
-    `YouTube API error: ${errText.slice(0, 300)}`,
+    friendlyMsg,
     errText
   );
 }
@@ -72,7 +85,7 @@ export async function getValidAccessTokenForChannel(channelId, ownerId) {
     throw new AppError(
       'CHANNEL_NOT_FOUND',
       404,
-      `Channel credentials not found in database for ID: ${channelId}. Please reconnect your channel.`
+      `Channel credentials not found. Please reconnect your YouTube channel.`
     );
   }
 
@@ -116,7 +129,7 @@ export async function getValidAccessTokenForChannel(channelId, ownerId) {
     throw new AppError(
       'CHANNEL_RECONNECT_REQUIRED',
       401,
-      `Failed to refresh channel access token: ${err.message}. Please reconnect your channel.`,
+      `Your YouTube channel authorization expired or was revoked. Please reconnect your YouTube channel.`,
       err.stack
     );
   }
@@ -124,29 +137,98 @@ export async function getValidAccessTokenForChannel(channelId, ownerId) {
 
 /**
  * Synchronizes channel playlists with the YouTube Data API and caches in SQLite.
+ * Handles pagination with nextPageToken to retrieve all playlists (maxResults=50).
  * Scoped by ownerId for caller's channel.
  */
 export async function syncChannelPlaylists(channelId, ownerId) {
   const accessToken = await getValidAccessTokenForChannel(channelId, ownerId);
 
-  const playlistsRes = await fetch('https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50', {
-    headers: { 'Authorization': `Bearer ${accessToken}` }
+  const allPlaylists = [];
+  let pageToken = '';
+  let pagesFetched = 0;
+  const maxPages = 10; // Up to 500 playlists supported
+
+  do {
+    const url = new URL('https://www.googleapis.com/youtube/v3/playlists');
+    url.searchParams.set('part', 'snippet,status');
+    url.searchParams.set('mine', 'true');
+    url.searchParams.set('maxResults', '50');
+    if (pageToken) {
+      url.searchParams.set('pageToken', pageToken);
+    }
+
+    const playlistsRes = await fetch(url.toString(), {
+      headers: { 'Authorization': `Bearer ${accessToken}` }
+    });
+
+    if (!playlistsRes.ok) {
+      const errText = await playlistsRes.text();
+      throw parseYouTubeApiError(playlistsRes.status, errText);
+    }
+
+    const playlistData = await playlistsRes.json();
+    const items = playlistData.items || [];
+    for (const p of items) {
+      allPlaylists.push({
+        id: p.id,
+        title: p.snippet?.title || 'Untitled Playlist',
+        privacy: p.status?.privacyStatus || 'public'
+      });
+    }
+
+    pageToken = playlistData.nextPageToken || '';
+    pagesFetched++;
+  } while (pageToken && pagesFetched < maxPages);
+
+  await db.savePlaylists(channelId, ownerId, allPlaylists);
+  return allPlaylists;
+}
+
+/**
+ * Creates a new playlist on YouTube and caches it in SQLite.
+ */
+export async function createPlaylist(channelId, ownerId, title, privacyStatus = 'unlisted') {
+  if (!title || !title.trim()) {
+    throw new AppError('INVALID_PLAYLIST_TITLE', 400, 'Please enter a name for the new playlist.');
+  }
+  const cleanTitle = title.trim();
+  const validPrivacy = ['public', 'unlisted', 'private'].includes(privacyStatus) ? privacyStatus : 'unlisted';
+  const accessToken = await getValidAccessTokenForChannel(channelId, ownerId);
+
+  const res = await fetch('https://www.googleapis.com/youtube/v3/playlists?part=snippet,status', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      snippet: {
+        title: cleanTitle,
+        description: 'Created with ClapClip'
+      },
+      status: {
+        privacyStatus: validPrivacy
+      }
+    })
   });
 
-  if (!playlistsRes.ok) {
-    const errText = await playlistsRes.text();
-    throw parseYouTubeApiError(playlistsRes.status, errText);
+  if (!res.ok) {
+    const errText = await res.text();
+    throw parseYouTubeApiError(res.status, errText);
   }
 
-  const playlistData = await playlistsRes.json();
-  const items = playlistData.items || [];
-  const playlists = items.map(p => ({
-    id: p.id,
-    title: p.snippet.title
-  }));
+  const data = await res.json();
+  const newPlaylist = {
+    id: data.id,
+    title: data.snippet?.title || cleanTitle,
+    privacy: data.status?.privacyStatus || validPrivacy
+  };
 
-  await db.savePlaylists(channelId, ownerId, playlists);
-  return playlists;
+  const existingPlaylists = await db.getCachedPlaylists(channelId, ownerId);
+  await db.savePlaylists(channelId, ownerId, [newPlaylist, ...existingPlaylists]);
+
+  logAuditEvent('playlist_created', { channelId, ownerId, playlistId: newPlaylist.id, title: cleanTitle });
+  return newPlaylist;
 }
 
 /**
