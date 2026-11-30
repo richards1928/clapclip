@@ -168,11 +168,17 @@ export class ClipPlayer {
 
       // Check boundaries
       if (this.endTime > 0 && currentTime >= this.endTime) {
-        if (this.isLooping) {
+        if (this.isLooping && !this.previewingEnd) {
           this.seekTo(this.startTime);
         } else {
           this.pause();
-          this.seekTo(this.startTime);
+          if (this.previewingEnd) {
+            this.previewingEnd = false;
+            // Stop cleanly at newEnd without jumping to startTime
+            this.seekTo(this.endTime);
+          } else {
+            this.seekTo(this.startTime);
+          }
         }
       }
     }, 100);
@@ -185,10 +191,15 @@ export class ClipPlayer {
     }
   }
 
-  setClipRange(start, end) {
+  setClipRange(start, end, options = {}) {
     this.startTime = Math.max(0, start);
     this.endTime = end;
     
+    // If preventSeekToStart is enabled, never jump back to start frame
+    if (options && options.preventSeekToStart) {
+      return;
+    }
+
     // If current player time is outside new boundaries, adjust it
     if (this.player && typeof this.player.getCurrentTime === 'function') {
       const cur = this.player.getCurrentTime();
@@ -196,6 +207,18 @@ export class ClipPlayer {
         this.seekTo(this.startTime);
       }
     }
+  }
+
+  /**
+   * Dedicated preview for Sync Out adjustments:
+   * Seeks to Math.max(start, newEnd - 2) and plays, stopping cleanly at newEnd.
+   */
+  previewEndTime(newEnd, startTime) {
+    this.endTime = newEnd;
+    this.previewingEnd = true;
+    const seekTarget = Math.max(startTime, newEnd - 2);
+    this.seekTo(seekTarget);
+    this.play();
   }
 
   setLoop(enabled) {

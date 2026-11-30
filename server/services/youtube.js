@@ -64,9 +64,10 @@ export function parseYouTubeApiError(status, errText) {
 
 /**
  * Validates or refreshes the Google OAuth2 access token for a channel.
+ * Scoped by ownerId for tenant isolation.
  */
-export async function getValidAccessTokenForChannel(channelId) {
-  const creds = await db.getChannelCredentials(channelId);
+export async function getValidAccessTokenForChannel(channelId, ownerId) {
+  const creds = await db.getChannelCredentials(channelId, ownerId);
   if (!creds) {
     throw new AppError(
       'CHANNEL_NOT_FOUND',
@@ -82,7 +83,7 @@ export async function getValidAccessTokenForChannel(channelId) {
     return accessToken;
   }
 
-  console.log(`[YouTubeService] Access token for channel ${channelId} expired or expiring soon, refreshing...`);
+  console.log(`[YouTubeService] Access token for channel ${channelId} (owner: ${ownerId}) expired or expiring soon, refreshing...`);
 
   try {
     const refreshRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -98,7 +99,7 @@ export async function getValidAccessTokenForChannel(channelId) {
 
     if (!refreshRes.ok) {
       const errorText = await refreshRes.text();
-      await db.setChannelStatus(channelId, 'reconnect_required');
+      await db.setChannelStatus(channelId, ownerId, 'reconnect_required');
       throw parseYouTubeApiError(refreshRes.status, errorText);
     }
 
@@ -106,12 +107,12 @@ export async function getValidAccessTokenForChannel(channelId) {
     const newAccessToken = data.access_token;
     const newExpiresAt = Date.now() + (data.expires_in * 1000);
 
-    await db.updateChannelTokens(channelId, newAccessToken, newExpiresAt);
+    await db.updateChannelTokens(channelId, ownerId, newAccessToken, newExpiresAt);
     return newAccessToken;
 
   } catch (err) {
     if (err instanceof AppError) throw err;
-    await db.setChannelStatus(channelId, 'reconnect_required');
+    await db.setChannelStatus(channelId, ownerId, 'reconnect_required');
     throw new AppError(
       'CHANNEL_RECONNECT_REQUIRED',
       401,
@@ -123,9 +124,10 @@ export async function getValidAccessTokenForChannel(channelId) {
 
 /**
  * Synchronizes channel playlists with the YouTube Data API and caches in SQLite.
+ * Scoped by ownerId for caller's channel.
  */
-export async function syncChannelPlaylists(channelId) {
-  const accessToken = await getValidAccessTokenForChannel(channelId);
+export async function syncChannelPlaylists(channelId, ownerId) {
+  const accessToken = await getValidAccessTokenForChannel(channelId, ownerId);
 
   const playlistsRes = await fetch('https://www.googleapis.com/youtube/v3/playlists?part=snippet&mine=true&maxResults=50', {
     headers: { 'Authorization': `Bearer ${accessToken}` }
@@ -143,7 +145,7 @@ export async function syncChannelPlaylists(channelId) {
     title: p.snippet.title
   }));
 
-  await db.savePlaylists(channelId, playlists);
+  await db.savePlaylists(channelId, ownerId, playlists);
   return playlists;
 }
 

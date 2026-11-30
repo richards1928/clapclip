@@ -47,6 +47,7 @@ export function executeProcess({
   operation = 'process',
   req = null,
   onActivity = null,
+  onProgress = null,
   timeoutErrorCode = ErrorCodes.YTDLP_TIMEOUT,
   failedErrorCode = ErrorCodes.YTDLP_FAILED
 }) {
@@ -74,7 +75,11 @@ export function executeProcess({
 
     if (child.stdout) {
       child.stdout.on('data', (chunk) => {
-        stdoutData += chunk.toString();
+        const text = chunk.toString();
+        stdoutData += text;
+        if (typeof onProgress === 'function') {
+          try { onProgress(text); } catch (e) { /* ignore */ }
+        }
         if (typeof onActivity === 'function') {
           try { onActivity(); } catch (e) { /* ignore */ }
         }
@@ -83,7 +88,11 @@ export function executeProcess({
 
     if (child.stderr) {
       child.stderr.on('data', (chunk) => {
-        stderrData += chunk.toString();
+        const text = chunk.toString();
+        stderrData += text;
+        if (typeof onProgress === 'function') {
+          try { onProgress(text); } catch (e) { /* ignore */ }
+        }
         if (typeof onActivity === 'function') {
           try { onActivity(); } catch (e) { /* ignore */ }
         }

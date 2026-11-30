@@ -181,12 +181,103 @@ export function getQuery(sql, params = []) {
 }
 
 /**
- * Creates channels, playlists, and uploads tables.
+ * Creates channels, playlists, and uploads tables and runs migrations.
  */
 export async function initDatabase() {
+  // 1. Check if channels table exists and migrate to compound primary key (channel_id, owner_id) if needed
+  try {
+    const channelCols = await allQuery("PRAGMA table_info(channels)");
+    const hasOwnerCol = channelCols.some(c => c.name === 'owner_id');
+    const isCompoundPk = channelCols.filter(c => c.pk > 0).length >= 2;
+
+    if (channelCols.length > 0 && (!hasOwnerCol || !isCompoundPk)) {
+      console.log('[ClapClip SQLite Migration] Migrating channels table to include owner_id compound primary key...');
+      await runQuery(`
+        CREATE TABLE channels_v2 (
+          channel_id TEXT,
+          owner_id TEXT,
+          channel_name TEXT,
+          channel_avatar TEXT,
+          client_id TEXT,
+          client_secret TEXT,
+          access_token TEXT,
+          refresh_token TEXT,
+          expires_at INTEGER,
+          status TEXT DEFAULT 'connected',
+          created_at INTEGER,
+          PRIMARY KEY (channel_id, owner_id)
+        )
+      `);
+      if (hasOwnerCol) {
+        await runQuery(`
+          INSERT OR IGNORE INTO channels_v2 (channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
+          SELECT channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at FROM channels
+        `);
+      } else {
+        await runQuery(`
+          INSERT OR IGNORE INTO channels_v2 (channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
+          SELECT channel_id, NULL, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at FROM channels
+        `);
+      }
+      await runQuery("DROP TABLE channels;");
+      await runQuery("ALTER TABLE channels_v2 RENAME TO channels;");
+    }
+  } catch (err) {
+    console.error('[ClapClip SQLite Migration Error] channels migration:', err);
+  }
+
+  // 2. Check if playlists table exists and migrate to compound primary key (playlist_id, owner_id) if needed
+  try {
+    const playlistCols = await allQuery("PRAGMA table_info(playlists)");
+    const hasPlaylistOwner = playlistCols.some(c => c.name === 'owner_id');
+    const isPlaylistCompoundPk = playlistCols.filter(c => c.pk > 0).length >= 2;
+
+    if (playlistCols.length > 0 && (!hasPlaylistOwner || !isPlaylistCompoundPk)) {
+      console.log('[ClapClip SQLite Migration] Migrating playlists table to include owner_id compound primary key...');
+      await runQuery(`
+        CREATE TABLE playlists_v2 (
+          playlist_id TEXT,
+          channel_id TEXT,
+          owner_id TEXT,
+          title TEXT,
+          synced_at INTEGER,
+          PRIMARY KEY (playlist_id, owner_id)
+        )
+      `);
+      if (hasPlaylistOwner) {
+        await runQuery(`
+          INSERT OR IGNORE INTO playlists_v2 (playlist_id, channel_id, owner_id, title, synced_at)
+          SELECT playlist_id, channel_id, owner_id, title, synced_at FROM playlists
+        `);
+      } else {
+        await runQuery(`
+          INSERT OR IGNORE INTO playlists_v2 (playlist_id, channel_id, owner_id, title, synced_at)
+          SELECT playlist_id, channel_id, NULL, title, synced_at FROM playlists
+        `);
+      }
+      await runQuery("DROP TABLE playlists;");
+      await runQuery("ALTER TABLE playlists_v2 RENAME TO playlists;");
+    }
+  } catch (err) {
+    console.error('[ClapClip SQLite Migration Error] playlists migration:', err);
+  }
+
+  // 3. Check if uploads table exists and add owner_id if missing
+  try {
+    const uploadCols = await allQuery("PRAGMA table_info(uploads)");
+    if (uploadCols.length > 0 && !uploadCols.some(c => c.name === 'owner_id')) {
+      console.log('[ClapClip SQLite Migration] Adding owner_id column to uploads table...');
+      await runQuery("ALTER TABLE uploads ADD COLUMN owner_id TEXT;");
+    }
+  } catch (err) {
+    console.error('[ClapClip SQLite Migration Error] uploads migration:', err);
+  }
+
+  // Standard table definitions for fresh databases
   await runQuery(`
     CREATE TABLE IF NOT EXISTS channels (
-      channel_id TEXT PRIMARY KEY,
+      channel_id TEXT,
+      owner_id TEXT,
       channel_name TEXT,
       channel_avatar TEXT,
       client_id TEXT,
@@ -195,17 +286,19 @@ export async function initDatabase() {
       refresh_token TEXT,
       expires_at INTEGER,
       status TEXT DEFAULT 'connected',
-      created_at INTEGER
+      created_at INTEGER,
+      PRIMARY KEY (channel_id, owner_id)
     )
   `);
 
   await runQuery(`
     CREATE TABLE IF NOT EXISTS playlists (
-      playlist_id TEXT PRIMARY KEY,
+      playlist_id TEXT,
       channel_id TEXT,
+      owner_id TEXT,
       title TEXT,
       synced_at INTEGER,
-      FOREIGN KEY(channel_id) REFERENCES channels(channel_id) ON DELETE CASCADE
+      PRIMARY KEY (playlist_id, owner_id)
     )
   `);
 
@@ -218,23 +311,31 @@ export async function initDatabase() {
       end_time REAL,
       playlist_id TEXT,
       channel_id TEXT,
+      owner_id TEXT,
       status TEXT DEFAULT 'pending',
       error_message TEXT,
       youtube_video_id TEXT,
-      created_at INTEGER,
-      FOREIGN KEY(channel_id) REFERENCES channels(channel_id) ON DELETE CASCADE
+      created_at INTEGER
     )
   `);
+
+  // Create indexes on owner_id for high-performance per-visitor filtering
+  await runQuery("CREATE INDEX IF NOT EXISTS idx_channels_owner ON channels(owner_id);");
+  await runQuery("CREATE INDEX IF NOT EXISTS idx_playlists_owner ON playlists(owner_id);");
+  await runQuery("CREATE INDEX IF NOT EXISTS idx_uploads_owner ON uploads(owner_id);");
 }
 
 /**
  * Save a newly authorized channel credentials or update an existing record.
+ * Scoped by ownerId to guarantee multi-tenant tenant isolation.
  */
 export async function saveChannel(channel) {
-  const { channelId, channelName, channelAvatar, clientId, clientSecret, accessToken, refreshToken, expiresAt } = channel;
+  const { channelId, ownerId = null, channelName, channelAvatar, clientId, clientSecret, accessToken, refreshToken, expiresAt } = channel;
   const now = Date.now();
   
-  const existing = await getQuery("SELECT * FROM channels WHERE channel_id = ?", [channelId]);
+  const existing = ownerId 
+    ? await getQuery("SELECT * FROM channels WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId])
+    : await getQuery("SELECT * FROM channels WHERE channel_id = ? AND owner_id IS NULL", [channelId]);
   
   let finalRefreshToken = refreshToken;
   if (refreshToken && !isEncrypted(refreshToken)) {
@@ -247,32 +348,37 @@ export async function saveChannel(channel) {
     await runQuery(`
       UPDATE channels 
       SET channel_name = ?, channel_avatar = ?, client_id = ?, client_secret = ?, access_token = ?, refresh_token = ?, expires_at = ?, status = 'connected'
-      WHERE channel_id = ?
-    `, [channelName, channelAvatar, clientId, clientSecret, accessToken, finalRefreshToken, expiresAt, channelId]);
+      WHERE channel_id = ? AND ((owner_id = ?) OR (owner_id IS NULL AND ? IS NULL))
+    `, [channelName, channelAvatar, clientId, clientSecret, accessToken, finalRefreshToken, expiresAt, channelId, ownerId, ownerId]);
   } else {
     await runQuery(`
-      INSERT INTO channels (channel_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'connected', ?)
-    `, [channelId, channelName, channelAvatar, clientId, clientSecret, accessToken, finalRefreshToken, expiresAt, now]);
+      INSERT INTO channels (channel_id, owner_id, channel_name, channel_avatar, client_id, client_secret, access_token, refresh_token, expires_at, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'connected', ?)
+    `, [channelId, ownerId, channelName, channelAvatar, clientId, clientSecret, accessToken, finalRefreshToken, expiresAt, now]);
   }
 }
 
 /**
- * Retrieve public metadata of all connected channels.
+ * Retrieve public metadata of channels owned by the requesting visitor.
+ * Rows with no owner_id are never returned to any visitor.
  */
-export async function getChannels() {
+export async function getChannels(ownerId) {
+  if (!ownerId) return [];
   return allQuery(`
     SELECT channel_id as channelId, channel_name as channelName, channel_avatar as channelAvatar, expires_at as expiresAt, status 
     FROM channels
+    WHERE owner_id = ?
     ORDER BY created_at DESC
-  `);
+  `, [ownerId]);
 }
 
 /**
- * Retrieve full credentials for a specific channel.
+ * Retrieve full credentials for a specific channel owned by the caller.
  */
-export async function getChannelCredentials(channelId) {
-  const creds = await getQuery("SELECT * FROM channels WHERE channel_id = ?", [channelId]);
+export async function getChannelCredentials(channelId, ownerId) {
+  if (!ownerId) return null;
+  const creds = await getQuery("SELECT * FROM channels WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId]);
+  if (!creds) return null;
   if (creds && creds.refresh_token) {
     creds.refresh_token = decryptToken(creds.refresh_token);
   }
@@ -280,66 +386,73 @@ export async function getChannelCredentials(channelId) {
 }
 
 /**
- * Update active access tokens.
+ * Update active access tokens for a specific owner's channel.
  */
-export async function updateChannelTokens(channelId, accessToken, expiresAt) {
+export async function updateChannelTokens(channelId, ownerId, accessToken, expiresAt) {
+  if (!ownerId) return;
   await runQuery(`
     UPDATE channels 
     SET access_token = ?, expires_at = ?, status = 'connected'
-    WHERE channel_id = ?
-  `, [accessToken, expiresAt, channelId]);
+    WHERE channel_id = ? AND owner_id = ?
+  `, [accessToken, expiresAt, channelId, ownerId]);
 }
 
 /**
  * Set channel authorization status.
  */
-export async function setChannelStatus(channelId, status) {
+export async function setChannelStatus(channelId, ownerId, status) {
+  if (!ownerId) return;
   await runQuery(`
     UPDATE channels 
     SET status = ?
-    WHERE channel_id = ?
-  `, [status, channelId]);
+    WHERE channel_id = ? AND owner_id = ?
+  `, [status, channelId, ownerId]);
 }
 
 /**
- * Dissociate and delete channel credentials.
+ * Dissociate and delete channel credentials owned by the requesting caller.
  */
-export async function deleteChannel(channelId) {
-  await runQuery("DELETE FROM channels WHERE channel_id = ?", [channelId]);
+export async function deleteChannel(channelId, ownerId) {
+  if (!ownerId) return;
+  await runQuery("DELETE FROM playlists WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId]);
+  await runQuery("DELETE FROM uploads WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId]);
+  await runQuery("DELETE FROM channels WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId]);
 }
 
 /**
- * Retrieve cached playlists.
+ * Retrieve cached playlists for a specific channel owned by caller.
  */
-export async function getCachedPlaylists(channelId) {
-  return allQuery("SELECT playlist_id as id, title FROM playlists WHERE channel_id = ?", [channelId]);
+export async function getCachedPlaylists(channelId, ownerId) {
+  if (!ownerId) return [];
+  return allQuery("SELECT playlist_id as id, title FROM playlists WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId]);
 }
 
 /**
- * Cache playlists locally in the database.
+ * Cache playlists locally in the database for caller's channel.
  */
-export async function savePlaylists(channelId, playlists) {
-  await runQuery("DELETE FROM playlists WHERE channel_id = ?", [channelId]);
+export async function savePlaylists(channelId, ownerId, playlists) {
+  if (!ownerId) return;
+  await runQuery("DELETE FROM playlists WHERE channel_id = ? AND owner_id = ?", [channelId, ownerId]);
   
   const now = Date.now();
   for (const playlist of playlists) {
     await runQuery(`
-      INSERT OR REPLACE INTO playlists (playlist_id, channel_id, title, synced_at)
-      VALUES (?, ?, ?, ?)
-    `, [playlist.id, channelId, playlist.title, now]);
+      INSERT OR REPLACE INTO playlists (playlist_id, channel_id, owner_id, title, synced_at)
+      VALUES (?, ?, ?, ?, ?)
+    `, [playlist.id, channelId, ownerId, playlist.title, now]);
   }
 }
 
 /**
- * Create a new pending upload log metrics record.
+ * Create a new pending upload log metrics record bound to the visitor's ownerId.
  */
 export async function createUploadLog(videoData) {
-  const { videoId, title, startTime, endTime, playlistId, channelId } = videoData;
+  const { videoId, title, startTime, endTime, playlistId, channelId, ownerId = null } = videoData;
   const now = Date.now();
   const result = await runQuery(`
-    INSERT INTO uploads (video_id, title, start_time, end_time, playlist_id, channel_id, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
-  `, [videoId, title, startTime, endTime, playlistId, channelId, now]);
+    INSERT INTO uploads (video_id, title, start_time, end_time, playlist_id, channel_id, owner_id, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+  `, [videoId, title, startTime, endTime, playlistId, channelId, ownerId, now]);
   return result.lastID;
 }
 
@@ -370,17 +483,36 @@ export async function updateUploadLog(id, status, details = {}) {
 }
 
 /**
- * Retrieve full upload metrics log records.
+ * Retrieve full upload metrics log records scoped strictly to the requesting visitor.
  */
-export async function getUploadLogs() {
+export async function getUploadLogs(ownerId) {
+  if (!ownerId) return [];
   return allQuery(`
     SELECT u.id, u.video_id as videoId, u.title, u.start_time as startTime, u.end_time as endTime, 
-           u.playlist_id as playlistId, u.channel_id as channelId, u.status, u.error_message as errorMessage, 
+           u.playlist_id as playlistId, u.channel_id as channelId, u.owner_id as ownerId, u.status, u.error_message as errorMessage, 
            u.youtube_video_id as youtubeVideoId, u.created_at as createdAt,
            c.channel_name as channelName, p.title as playlistTitle
     FROM uploads u
-    LEFT JOIN channels c ON u.channel_id = c.channel_id
-    LEFT JOIN playlists p ON u.playlist_id = p.playlist_id
+    LEFT JOIN channels c ON u.channel_id = c.channel_id AND u.owner_id = c.owner_id
+    LEFT JOIN playlists p ON u.playlist_id = p.playlist_id AND u.owner_id = p.owner_id
+    WHERE u.owner_id = ?
     ORDER BY u.created_at DESC
-  `);
+  `, [ownerId]);
+}
+
+/**
+ * One-time admin claim tool to assign orphaned rows to a designated ownerId.
+ */
+export async function claimOrphanedRows(ownerId, token) {
+  const adminToken = process.env.ADMIN_CLAIM_TOKEN;
+  if (!adminToken || !token || token !== adminToken) {
+    throw new Error('Unauthorized: Invalid or missing ADMIN_CLAIM_TOKEN');
+  }
+  if (!ownerId) {
+    throw new Error('Missing target ownerId');
+  }
+  await runQuery("UPDATE channels SET owner_id = ? WHERE owner_id IS NULL OR owner_id = ''", [ownerId]);
+  await runQuery("UPDATE playlists SET owner_id = ? WHERE owner_id IS NULL OR owner_id = ''", [ownerId]);
+  await runQuery("UPDATE uploads SET owner_id = ? WHERE owner_id IS NULL OR owner_id = ''", [ownerId]);
+  return { success: true };
 }

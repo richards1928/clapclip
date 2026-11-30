@@ -5,21 +5,27 @@ import { syncChannelPlaylists } from '../services/youtube.js';
 
 const router = Router();
 
-// POST /api/playlists/sync - Force sync channel playlists
+// POST /api/playlists/sync - Force sync channel playlists for caller's channel
 router.post('/sync', requireAuth, async (req, res, next) => {
   try {
     const { channelId } = req.body;
     if (!channelId) {
       return res.status(400).json({ error: 'Missing channelId' });
     }
-    const playlists = await syncChannelPlaylists(channelId);
+
+    const creds = await db.getChannelCredentials(channelId, req.ownerId);
+    if (!creds) {
+      return res.status(404).json({ error: 'Channel not found or does not belong to your session' });
+    }
+
+    const playlists = await syncChannelPlaylists(channelId, req.ownerId);
     res.json({ playlists });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/playlists - Retrieve cached playlists or auto-sync if empty
+// POST /api/playlists - Retrieve cached playlists or auto-sync if empty for caller's channel
 router.post('/', requireAuth, async (req, res, next) => {
   try {
     const { channelId } = req.body;
@@ -27,9 +33,14 @@ router.post('/', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: 'Missing channelId' });
     }
 
-    let playlists = await db.getCachedPlaylists(channelId);
+    const creds = await db.getChannelCredentials(channelId, req.ownerId);
+    if (!creds) {
+      return res.status(404).json({ error: 'Channel not found or does not belong to your session' });
+    }
+
+    let playlists = await db.getCachedPlaylists(channelId, req.ownerId);
     if (!playlists || playlists.length === 0) {
-      playlists = await syncChannelPlaylists(channelId);
+      playlists = await syncChannelPlaylists(channelId, req.ownerId);
     }
     res.json({ playlists });
   } catch (err) {

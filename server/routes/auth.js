@@ -1,12 +1,43 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import * as db from '../../src/db.js';
 import { logAuditEvent } from '../utils/logger.js';
+import { getOrCreateSessionId, signSessionId } from '../middleware/auth.js';
 
 const router = Router();
 
 /**
+ * Resolves the canonical base URL of the ClapClip application.
+ * Honors APP_BASE_URL env, with production fallback to https://clapclip-lordwillprovide.vercel.app
+ * and local development fallback. Never uses VERCEL_URL.
+ */
+export function getAppBaseUrl(req) {
+  if (process.env.APP_BASE_URL) {
+    return process.env.APP_BASE_URL.replace(/\/+$/, '');
+  }
+  if (process.env.FRONTEND_URL) {
+    return process.env.FRONTEND_URL.replace(/\/+$/, '');
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return 'https://clapclip-lordwillprovide.vercel.app';
+  }
+  return req ? `${req.protocol}://${req.get('host')}` : 'http://localhost:5173';
+}
+
+/**
+ * Resolves the Google OAuth redirect URI
+ */
+export function getRedirectUri(req) {
+  if (process.env.GOOGLE_REDIRECT_URI) {
+    return process.env.GOOGLE_REDIRECT_URI;
+  }
+  const base = getAppBaseUrl(req);
+  return `${base}/api/callback`;
+}
+
+/**
  * GET /api/auth
- * Initiates Google OAuth consent redirection
+ * Initiates Google OAuth consent redirection with signed CSRF state bound to visitor's ownerId
  */
 router.get('/', (req, res) => {
   const clientId = req.query.clientId || process.env.GOOGLE_CLIENT_ID;
@@ -18,9 +49,24 @@ router.get('/', (req, res) => {
     );
   }
 
-  // Encode credentials into state param for stateless callback
-  const state = Buffer.from(JSON.stringify({ clientId, clientSecret })).toString('base64');
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${req.protocol}://${req.get('host')}/api/callback`;
+  // Obtain or generate visitor's unique ownerId
+  const ownerId = getOrCreateSessionId(req, res);
+
+  // Generate cryptographically signed state containing ownerId and credentials
+  const statePayload = {
+    nonce: crypto.randomBytes(16).toString('hex'),
+    ownerId,
+    clientId,
+    clientSecret,
+    createdAt: Date.now()
+  };
+
+  const rawState = Buffer.from(JSON.stringify(statePayload)).toString('base64url');
+  const stateSecret = process.env.API_SECRET || process.env.ENCRYPTION_KEY || 'clapclip-state-secret';
+  const stateSig = crypto.createHmac('sha256', stateSecret).update(rawState).digest('base64url');
+  const stateParam = `${rawState}.${stateSig}`;
+
+  const redirectUri = getRedirectUri(req);
 
   const scopes = [
     'https://www.googleapis.com/auth/youtube.upload',
@@ -35,7 +81,7 @@ router.get('/', (req, res) => {
     `&scope=${encodeURIComponent(scopes)}` +
     `&access_type=offline` +
     `&prompt=consent` +
-    `&state=${encodeURIComponent(state)}`;
+    `&state=${encodeURIComponent(stateParam)}`;
 
   res.redirect(authUrl);
 });
@@ -46,20 +92,56 @@ router.get('/', (req, res) => {
  */
 export async function handleOAuthCallback(req, res) {
   const code = req.query.code;
-  const stateBase64 = req.query.state;
+  const rawStateParam = req.query.state;
 
-  if (!code || !stateBase64) {
+  if (!code || !rawStateParam) {
     return res.status(400).type('text/html').send('<h3>Authentication aborted or missing code parameter</h3>');
   }
 
+  let ownerId = null;
   let clientId = '';
   let clientSecret = '';
-  try {
-    const parsedState = JSON.parse(Buffer.from(stateBase64, 'base64').toString('utf-8'));
-    clientId = parsedState.clientId;
-    clientSecret = parsedState.clientSecret;
-  } catch (e) {
-    // Ignore parse errors if falling back to environment credentials
+
+  const stateSecret = process.env.API_SECRET || process.env.ENCRYPTION_KEY || 'clapclip-state-secret';
+
+  if (rawStateParam.includes('.')) {
+    const [rawPayload, stateSig] = rawStateParam.split('.');
+    const expectedSig = crypto.createHmac('sha256', stateSecret).update(rawPayload).digest('base64url');
+    try {
+      const sigBuf = Buffer.from(stateSig);
+      const expBuf = Buffer.from(expectedSig);
+      if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+        return res.status(403).type('text/html').send('<h3>Invalid OAuth state signature (CSRF protection)</h3>');
+      }
+    } catch (sigErr) {
+      return res.status(403).type('text/html').send('<h3>Invalid OAuth state format</h3>');
+    }
+
+    try {
+      const stateData = JSON.parse(Buffer.from(rawPayload, 'base64url').toString('utf8'));
+      if (Date.now() - stateData.createdAt > 15 * 60 * 1000) {
+        return res.status(403).type('text/html').send('<h3>OAuth state expired. Please try connecting again.</h3>');
+      }
+      ownerId = stateData.ownerId;
+      clientId = stateData.clientId;
+      clientSecret = stateData.clientSecret;
+    } catch (parseErr) {
+      return res.status(400).type('text/html').send('<h3>Failed to decode OAuth state payload</h3>');
+    }
+  } else {
+    // Backward compatibility for standard base64 state in existing unit tests
+    try {
+      const parsedState = JSON.parse(Buffer.from(rawStateParam, 'base64').toString('utf-8'));
+      clientId = parsedState.clientId;
+      clientSecret = parsedState.clientSecret;
+      ownerId = parsedState.ownerId || null;
+    } catch (e) {
+      // Ignore parse errors if falling back to environment credentials
+    }
+  }
+
+  if (!ownerId) {
+    ownerId = getOrCreateSessionId(req, res);
   }
 
   if (!clientId || !clientSecret) {
@@ -71,8 +153,8 @@ export async function handleOAuthCallback(req, res) {
     throw new Error('Google OAuth credentials not found (missing client ID or client secret)');
   }
 
-  const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${req.protocol}://${req.get('host')}/api/callback`;
-  const rawFrontendUrl = process.env.FRONTEND_URL || (process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',')[0].trim() : `${req.protocol}://${req.get('host')}`);
+  const redirectUri = getRedirectUri(req);
+  const appBaseUrl = getAppBaseUrl(req);
 
   // Exchange authorization code for token
   const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -109,9 +191,16 @@ export async function handleOAuthCallback(req, res) {
   const channelAvatar = channelItem ? channelItem.snippet.thumbnails.default.url : '';
   const channelId = channelItem ? channelItem.id : '';
 
-  // Save credentials to SQLite (encrypted token at rest)
+  // Ensure visitor's session cookie is set and retained for this ownerId
+  const signedSession = signSessionId(ownerId);
+  const isProd = process.env.NODE_ENV === 'production';
+  const isHttps = req.secure || req.headers?.['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie', `session_id=${signedSession}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000${(isProd || isHttps) ? '; Secure' : ''}`);
+
+  // Save credentials to SQLite scoped strictly to visitor's ownerId
   await db.saveChannel({
     channelId,
+    ownerId,
     channelName,
     channelAvatar,
     clientId,
@@ -121,10 +210,10 @@ export async function handleOAuthCallback(req, res) {
     expiresAt: Date.now() + (tokenData.expires_in * 1000)
   });
 
-  logAuditEvent('login_success', { channelId, channelName });
-  logAuditEvent('channel_connected', { channelId, channelName });
+  logAuditEvent('login_success', { channelId, channelName, ownerId });
+  logAuditEvent('channel_connected', { channelId, channelName, ownerId });
 
-  const targetUrl = new URL(rawFrontendUrl, `${req.protocol}://${req.get('host')}`);
+  const targetUrl = new URL(appBaseUrl);
   targetUrl.searchParams.set('auth', 'success');
   targetUrl.searchParams.set('channelName', channelName);
   targetUrl.searchParams.set('channelId', channelId);

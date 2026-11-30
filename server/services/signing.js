@@ -47,6 +47,9 @@ export function verifyFileSignature(jobId, expires, signature) {
  * (bypassing Vercel proxy for large binary streaming).
  */
 export function getDirectBackendOrigin(req) {
+  if (process.env.PUBLIC_BACKEND_URL) {
+    return process.env.PUBLIC_BACKEND_URL.replace(/\/+$/, '');
+  }
   if (process.env.RAILWAY_PUBLIC_DOMAIN) {
     return `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`;
   }

@@ -69,8 +69,10 @@ export async function createClipJob({ videoId, start, end, title = 'clip' }) {
     end: numEnd,
     title: (title || 'clip').trim(),
     status: 'queued',
-    stage: 'Queued in line',
-    progress: 5,
+    stage: 'Checking video...',
+    progress: 2,
+    speed: null,
+    eta: null,
     lastProgressAt: now,
     error: null,
     details: null,
@@ -94,8 +96,8 @@ export async function createClipJob({ videoId, start, end, title = 'clip' }) {
   return {
     jobId,
     status: 'queued',
-    stage: 'Queued in line',
-    progress: 5,
+    stage: 'Checking video...',
+    progress: 2,
     lastProgressAt: now
   };
 }
@@ -191,6 +193,127 @@ export function sweepExpiredJobs(now = Date.now()) {
 }
 
 /**
+ * Clears all active/completed jobs and sweeps all temp files immediately
+ */
+export function clearAllJobs() {
+  let cleanedCount = 0;
+
+  for (const [jobId, job] of jobs.entries()) {
+    if (job.cleanup) {
+      try { job.cleanup(); } catch (e) { /* ignore */ }
+    }
+    jobs.delete(jobId);
+    cleanedCount++;
+  }
+
+  jobQueue.length = 0;
+
+  try {
+    if (fs.existsSync(tempDir)) {
+      const entries = fs.readdirSync(tempDir);
+      for (const entry of entries) {
+        if (entry.startsWith('job-')) {
+          const dirPath = path.join(tempDir, entry);
+          try {
+            fs.rmSync(dirPath, { recursive: true, force: true });
+            cleanedCount++;
+          } catch (e) {
+            /* ignore */
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`[JobManager] Warning during clearAllJobs: ${err.message}`);
+  }
+
+  return cleanedCount;
+}
+
+/**
+ * Parses progress output line from yt-dlp or ffmpeg
+ * @param {string} line - Raw stdout or stderr line
+ * @param {number} clipLengthSeconds - Total duration of clip in seconds
+ * @returns {Object|null} Parsed progress metrics
+ */
+export function parseProgressLine(line, clipLengthSeconds = 0) {
+  if (typeof line !== 'string') return null;
+  const text = line.trim();
+
+  // 1. yt-dlp progress format
+  // Example: [download]  45.2% of  10.50MiB at   2.10MiB/s ETA 00:08
+  if (text.includes('[download]')) {
+    const percentMatch = text.match(/([0-9.]+)%/);
+    const speedMatch = text.match(/at\s+([0-9.]+\s*[a-zA-Z/]+)/i);
+    const etaMatch = text.match(/ETA\s+([0-9:]+)/i);
+
+    if (percentMatch) {
+      const rawPercent = parseFloat(percentMatch[1]);
+      if (!isNaN(rawPercent)) {
+        const speed = speedMatch ? speedMatch[1].trim() : null;
+        let eta = etaMatch ? etaMatch[1].trim() : null;
+        if (eta && !eta.includes('s') && !eta.includes(':')) {
+          eta = `${eta}s`;
+        }
+        return {
+          source: 'ytdlp',
+          percent: Math.min(100, Math.max(0, rawPercent)),
+          speed,
+          eta
+        };
+      }
+    }
+  }
+
+  // 2. ffmpeg progress format
+  // Example: frame= 120 fps=60 size= 1024kB time=00:00:08.50 bitrate= 987.5kbits/s speed=3.2x
+  const timeMatch = text.match(/time=\s*([0-9]{2}):([0-9]{2}):([0-9]{2}(?:\.[0-9]+)?)/);
+  if (timeMatch) {
+    const hours = parseInt(timeMatch[1], 10);
+    const mins = parseInt(timeMatch[2], 10);
+    const secs = parseFloat(timeMatch[3]);
+    const elapsedSeconds = (hours * 3600) + (mins * 60) + secs;
+
+    const speedMatch = text.match(/speed=\s*([0-9.]+\s*x)/i);
+    const speed = speedMatch ? speedMatch[1].trim() : null;
+
+    let percent = null;
+    let eta = null;
+
+    if (clipLengthSeconds > 0) {
+      percent = Math.min(100, Math.max(0, (elapsedSeconds / clipLengthSeconds) * 100));
+      if (speed) {
+        const multiplier = parseFloat(speed);
+        if (multiplier > 0) {
+          const remainingSec = Math.max(0, Math.ceil((clipLengthSeconds - elapsedSeconds) / multiplier));
+          const mm = String(Math.floor(remainingSec / 60)).padStart(2, '0');
+          const ss = String(remainingSec % 60).padStart(2, '0');
+          eta = remainingSec >= 60 ? `${mm}:${ss}` : `${remainingSec}s`;
+        }
+      }
+    }
+
+    return {
+      source: 'ffmpeg',
+      timeSeconds: elapsedSeconds,
+      percent: percent !== null ? Math.round(percent) : 0,
+      speed,
+      eta
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Calculates overall weighted progress for the download stage (5% -> 90%)
+ */
+export function calculateDownloadProgress(downloadPercent) {
+  const p = Math.min(100, Math.max(0, Number(downloadPercent) || 0));
+  return Math.round(5 + (p * 0.85));
+}
+
+/**
  * Starts periodic 10-minute sweep timer
  */
 export function startSweepTimer() {
@@ -239,22 +362,23 @@ async function runJob(job) {
   try {
     // Stage 1: Disk Space Check
     await checkDiskSpace(jobDir);
+    job.status = 'fetching';
+    job.stage = 'Checking video...';
+    job.progress = Math.max(job.progress, 3);
     touchProgress();
 
     if (job.cancelled) return;
 
     // Stage 2: Metadata Pre-Check (15s timeout)
-    job.status = 'fetching';
-    job.stage = 'Validating video with YouTube...';
-    job.progress = 20;
-    touchProgress();
-
     const meta = await fetchVideoMetadata({
       videoId,
       jobId,
       req: abortEmitter,
       timeoutMs: 15000
     });
+
+    job.progress = Math.max(job.progress, 5);
+    touchProgress();
 
     if (meta.duration !== null && meta.duration > 0 && end > meta.duration) {
       throw new AppError(
@@ -266,11 +390,38 @@ async function runJob(job) {
 
     if (job.cancelled) return;
 
-    // Stage 3: Section Download via yt-dlp
+    // Stage 3: Section Download via yt-dlp (5% -> 90%)
     job.status = 'fetching';
     job.stage = 'Downloading video segment...';
-    job.progress = 45;
+    job.progress = Math.max(job.progress, 5);
     touchProgress();
+
+    const clipDuration = Math.max(1, end - start);
+
+    const handleProgressChunk = (chunk) => {
+      touchProgress();
+      if (!chunk) return;
+      const lines = chunk.split(/[\r\n]+/);
+      for (const line of lines) {
+        const parsed = parseProgressLine(line, clipDuration);
+        if (parsed && typeof parsed.percent === 'number') {
+          const weighted = calculateDownloadProgress(parsed.percent);
+          job.progress = Math.min(90, Math.max(job.progress, weighted));
+          if (parsed.speed) job.speed = parsed.speed;
+          if (parsed.eta) job.eta = parsed.eta;
+
+          if (parsed.speed && parsed.eta) {
+            job.stage = `Downloading… ${parsed.speed} · ~${parsed.eta} left`;
+          } else if (parsed.speed) {
+            job.stage = `Downloading… ${parsed.speed}`;
+          } else if (parsed.eta) {
+            job.stage = `Downloading… ~${parsed.eta} left`;
+          } else {
+            job.stage = `Downloading video segment (${Math.round(parsed.percent)}%)`;
+          }
+        }
+      }
+    };
 
     await downloadSourceVideo({
       videoId,
@@ -279,15 +430,16 @@ async function runJob(job) {
       end,
       jobId,
       req: abortEmitter,
-      onActivity: touchProgress
+      onActivity: touchProgress,
+      onProgress: handleProgressChunk
     });
 
     if (job.cancelled) return;
 
-    // Stage 4: Stream Inspection & Cutting
+    // Stage 4: Stream Inspection & Cutting (90% -> 98%)
     job.status = 'cutting';
-    job.stage = 'Inspecting and trimming streams...';
-    job.progress = 75;
+    job.stage = 'Finishing clip...';
+    job.progress = Math.max(job.progress, 92);
     touchProgress();
 
     const inspection = inspectMediaStreams(sourcePath);

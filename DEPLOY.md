@@ -1,235 +1,162 @@
-# 🚀 ClapClip Deployment Guide (Vercel Frontend + Railway Backend)
+# 🚀 ClapClip Deployment Guide
 
-This guide covers the production deployment architecture for **ClapClip**:
-- **Frontend**: Hosted on [Vercel](https://vercel.com/) (Fast global edge CDN, client-side SPA routing and same-origin API proxy via `vercel.json`).
-- **Backend**: Hosted on [Railway](https://railway.app/) (Docker container on `node:20-slim` with system FFmpeg, Python 3, Linux `yt-dlp`, and persistent volume storage at `/app/data`). Can also run on Render, Fly.io, or any Linux VPS.
+This guide covers the deployment options for **ClapClip**:
+1. **⭐ Recommended: Free Hosting (PC + Cloudflare Tunnel + Vercel)** — 100% free hosting using your own PC for backend video processing and Vercel for the global edge frontend.
+2. **Alternative: Cloud Container (Railway / Docker / VPS)** — Cloud container hosting on Railway or Render.
 
 ---
 
-## 🏛️ Deployment Architecture: Same-Origin API via Vercel Proxy
+## 🌟 Method 1: Free Hosting (PC + Cloudflare Tunnel)
 
-To eliminate third-party cookie blocking on iOS/Safari (WebKit ITP), ClapClip uses a **same-origin proxy pattern**:
+Run your backend on your local Windows PC (zero hosting costs, utilizing your local hardware, FFmpeg, and yt-dlp) and host your frontend on [Vercel](https://vercel.com/) (free Hobby tier). A **Cloudflare Quick Tunnel** securely exposes your local server without opening router ports or paying for static IPs.
 
 ```text
 Browser (Client / iPhone Safari)
    │
    ├──────► [Vercel] https://clapclip.vercel.app (Static Assets, UI)
    │           │
-   │           │──► /api/* (Proxied transparently by Vercel edge to Railway)
-   │           │    - Same-origin cookies: SameSite=Lax; Secure
-   │           │    - Multi-hop trust proxy (app.set('trust proxy', true))
+   │           │──► /api/* (Proxied via vercel.json rewrite)
    │           ▼
-   ├──────► [Railway] https://clapclip-backend.up.railway.app
+   ├──────► [Cloudflare Quick Tunnel] https://*.trycloudflare.com
    │           │
-   │           ├── Docker (node:20-slim, ffmpeg, python3, yt-dlp)
-   │           ├── Persistent Volume (/app/data)
-   │           │     ├── clipper.db (SQLite)
-   │           │     ├── cookies.txt (decoded from YTDLP_COOKIES_B64)
-   │           │     └── temp/ (isolated clip processing jobs)
-   │           │
-   │           ▼
-   │     Direct Binary Download (Bypasses Vercel Proxy)
-   │     GET /api/clips/:jobId/file?expires=...&sig=... (HMAC-SHA256 signed with SIGNING_SECRET)
-   │
-   ▼
-[Google OAuth & YouTube Data API v3]
-   - Callback handled at https://clapclip.vercel.app/api/auth/callback
+   │           ▼ (Encrypted Tunnel)
+   └──────► [Your Local PC] http://localhost:5173
+               ├── Express API Server (Node.js)
+               ├── yt-dlp + FFmpeg (Local high-speed transcoding)
+               └── SQLite Database (Local persistent storage)
 ```
 
-### Key Technical Highlights:
-1. **No Third-Party Cookies**: Vercel proxies `/api/*` to Railway, making all API calls first-party to the browser. Cookies are issued as `SameSite=Lax; Secure`.
-2. **Direct Large MP4 Downloads**: Vercel edge proxies have serverless payload limits (~50MB) and strict timeouts. When a clip is ready, the frontend requests `GET /api/clips/:jobId/file-link`, which returns a short-lived (10-minute) HMAC-signed direct download link to Railway. The browser and the iPhone "Save to Photos" flow (`fetch(signedUrl) → blob → navigator.share`) stream directly from Railway with zero proxy payload constraints.
-3. **Reverse Proxy Security (Hop Count = 2)**: Express runs `app.set('trust proxy', 2)` to trust exactly 2 hops (Hop 1: Vercel Edge Proxy, Hop 2: Railway Ingress Proxy). This accurately derives client IP and HTTPS protocol while preventing clients from spoofing their IP via forged `X-Forwarded-For` headers.
-4. **Cross-Origin iOS Share Support**: Direct clip downloads from Railway include CORS headers (`Access-Control-Allow-Origin: <ALLOWED_ORIGINS>` and `Access-Control-Expose-Headers: Content-Disposition, Content-Length, Content-Range, Accept-Ranges`) so the browser and iOS Web Share API (`fetch(signedUrl) → blob → navigator.share`) can read the video stream cross-origin without restriction.
+### 1. Prerequisites (Install Cloudflared)
+Cloudflare Quick Tunnels require the lightweight `cloudflared` CLI.
+
+On Windows, open PowerShell and run:
+```powershell
+winget install --id Cloudflare.cloudflared
+```
+*After the installation completes, close and reopen your terminal.*
 
 ---
 
-## Part 1: Railway Backend Deployment
+### 2. One-Time Vercel Setup
+1. Push your ClapClip repository to GitHub.
+2. Log in to [Vercel](https://vercel.com/) and click **Add New...** → **Project**.
+3. Import your `ClapClip` repository:
+   - **Framework Preset**: `Vite`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
+4. Leave `VITE_API_BASE_URL` **empty or unset** (Vercel's rewrite in `vercel.json` proxies all `/api/*` calls).
+5. Click **Deploy** and copy your live Vercel URL (e.g. `https://clapclip.vercel.app`).
 
-### Step 1: Create Railway Project
-1. Log in to [Railway.app](https://railway.app/).
-2. Click **New Project** → **Deploy from GitHub repo**.
-3. Select your `ClapClip` repository.
-4. Railway will automatically detect the production `Dockerfile` in the root of the repository.
+---
 
-### Step 2: Attach Persistent Storage Volume & Permissions
-ClapClip stores its SQLite database, temporary rendering jobs, and authentication cookies inside `DATA_DIR` (`/app/data`).
-
-1. In your Railway service view, click **+ Add Volume** (or go to Service Settings → Volumes).
-2. Set the **Mount Path** to:
-   ```text
-   /app/data
-   ```
-3. Save the volume configuration.
-
-> [!IMPORTANT]
-> **Railway Volume Permissions (`RAILWAY_RUN_UID=0`):**
-> Railway volumes mount as root (`uid=0`), while the container runs as the unprivileged `node` user (`uid=1000`).
-> On startup, ClapClip runs `assertDataDirWritable()`. If `DATA_DIR` is not writable, the server logs:
-> ```text
-> FATAL: DATA_DIR not writable — set RAILWAY_RUN_UID=0 or fix volume permissions
-> ```
-> If you see this log in Railway, go to your **Variables** tab and add:
-> ```text
-> RAILWAY_RUN_UID=0
-> ```
-> This allows Railway to run the container process with write access to the mounted volume.
-
-### Step 3: Configure Backend Environment Variables
-In your Railway Service → **Variables** tab, set the following environment variables:
-
-| Variable | Value | Description |
-|---|---|---|
-| `NODE_ENV` | `production` | Enables production optimizations and secure cookie flags. |
-| `PORT` | `5173` | Internal listening port. Railway routes public traffic to this port. |
-| `HOST` | `0.0.0.0` | Binds server to all interfaces. |
-| `DATA_DIR` | `/app/data` | Path to persistent volume mount for SQLite and temp cuts. |
-| `RAILWAY_RUN_UID` | `0` | *(Recommended on Railway)* Solves volume root ownership permissions. |
-| `ENCRYPTION_KEY` | *(32+ char hex key)* | Secret key for encrypting OAuth tokens in SQLite. |
-| `SIGNING_SECRET` | *(32+ char hex key)* | Secret key for HMAC-signing direct clip download links. |
-| `GOOGLE_CLIENT_ID` | `xxx.apps.googleusercontent.com` | Google Cloud OAuth Client ID. |
-| `GOOGLE_CLIENT_SECRET` | `GOCSPX-xxx` | Google Cloud OAuth Client Secret. |
-| `GOOGLE_REDIRECT_URI` | `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback` | Callback URL through the Vercel proxy (or Railway domain if direct). |
-| `FRONTEND_URL` | `https://<YOUR-VERCEL-DOMAIN>` | Your Vercel frontend URL (e.g. `https://clapclip.vercel.app`). |
-| `ALLOWED_ORIGINS` | `https://<YOUR-VERCEL-DOMAIN>` | **Required for iOS Share**: Comma-separated allowed origins for CORS. Must include your Vercel URL so the iOS `fetch → blob → share` direct download works cross-origin. |
-| `YTDLP_COOKIES_B64` | *(Optional base64 cookies)* | Base64-encoded `cookies.txt` for age-gated/private clips. |
-| `API_SECRET` | *(Optional secret)* | Optional bearer token for automated headless API calls. |
-
-> [!TIP]
-> Generate secure 32-byte hex keys for `ENCRYPTION_KEY` and `SIGNING_SECRET`:
-> ```bash
-> node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-> ```
+### 3. One-Time Google Cloud Console Setup
+Configure YouTube OAuth credentials in the [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
+1. Select your project and open your **OAuth 2.0 Client ID** (Web application).
+2. Under **Authorized JavaScript origins**, add:
+   - `https://<YOUR-VERCEL-DOMAIN>` (e.g. `https://clapclip.vercel.app`)
+   - `http://localhost:5173` *(for local dev)*
+3. Under **Authorized redirect URIs**, add:
+   - `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback`
+   - `http://localhost:5173/api/callback` *(for local dev)*
+4. Ensure the **YouTube Data API v3** is enabled under APIs & Services.
 
 > [!NOTE]
-> If you have a Netscape `cookies.txt` file, convert it to base64:
-> - **macOS / Linux**: `base64 -w 0 cookies.txt`
-> - **Windows (PowerShell)**: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("cookies.txt"))`
-> Paste the resulting string into `YTDLP_COOKIES_B64`. The backend will automatically write it to `/app/data/cookies.txt` with mode `600` on startup and will never log its contents.
-
-### Step 4: Generate Public Domain
-1. In Railway Service → **Settings** → **Networking**.
-2. Click **Generate Domain** (e.g., `clapclip-backend.up.railway.app`).
-3. Note this domain: you will insert this into `vercel.json`!
-
-### Step 5: Verify Backend Health
-Open `https://<YOUR-RAILWAY-DOMAIN>/api/health` in your browser. It should return:
-```json
-{"status":"ok","uptime":12.34}
-```
+> Because OAuth flows through Vercel's same-origin `/api` proxy, your `GOOGLE_REDIRECT_URI` is permanent. It **never changes**, even when your Cloudflare quick tunnel generates a new URL.
 
 ---
 
-## Part 2: Vercel Frontend Deployment
-
-### Step 1: Configure `vercel.json` Proxy Rewrite
-In your local repository, open [vercel.json](file:///c:/mama%201st%20project/vercel.json):
-```json
-{
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "buildCommand": "npm run build",
-  "outputDirectory": "dist",
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://<RAILWAY_DOMAIN>/api/:path*"
-    },
-    {
-      "source": "/(.*)",
-      "destination": "/index.html"
-    }
-  ]
-}
-```
-> [!IMPORTANT]
-> **Single Value to Edit**: Replace `<RAILWAY_DOMAIN>` with your generated Railway domain (e.g., `clapclip-backend.up.railway.app`).
-> The rewrite rule is placed **before** the SPA fallback `/(.*)` so that all `/api/*` calls are proxied directly to Railway while all frontend routes load the Vite application.
-
-### Step 2: Import Repository into Vercel
-1. Log in to [Vercel](https://vercel.com/).
-2. Click **Add New...** → **Project**.
-3. Import your `ClapClip` GitHub repository.
-
-### Step 3: Configure Build Settings
-Vercel will detect `vercel.json` and Vite automatically:
-- **Framework Preset**: `Vite`
-- **Root Directory**: `./`
-- **Build Command**: `npm run build`
-- **Output Directory**: `dist`
-
-### Step 4: Configure Frontend Environment Variables
-In the Vercel project setup (or Project Settings → **Environment Variables**):
-- When using the same-origin proxy in `vercel.json`, leave `VITE_API_BASE_URL` **empty or unset**.
-- The frontend will automatically use relative `/api` paths, ensuring all cookies and API calls share the Vercel origin.
-
-### Step 5: Deploy & Obtain Domain
-1. Click **Deploy**.
-2. Once the deployment finishes, copy your assigned Vercel URL (e.g. `https://clapclip.vercel.app`).
-3. In your Railway Service Variables, set `FRONTEND_URL` and `ALLOWED_ORIGINS` to this exact domain.
-
----
-
-## Part 3: Google Cloud Console Configuration
-
-To enable YouTube OAuth authorization and playlist synchronization:
-
-1. Open the [Google Cloud Console Credentials Page](https://console.cloud.google.com/apis/credentials).
-2. Select your project and open your **OAuth 2.0 Client ID** credential (Web application type).
-3. Under **Authorized JavaScript origins**, add:
-   - `https://<YOUR-VERCEL-DOMAIN>` (e.g. `https://clapclip.vercel.app`)
-   - `http://localhost:5173` *(for local development)*
-4. Under **Authorized redirect URIs**, add:
-   - `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback` *(recommended with Vercel proxy)*
-   - `https://<YOUR-RAILWAY-DOMAIN>/api/callback` *(direct backend fallback)*
-   - `http://localhost:5173/api/callback` *(for local development)*
-5. Ensure the **YouTube Data API v3** is enabled under **APIs & Services → Enabled APIs & services**.
-6. Ensure your OAuth Consent Screen has the necessary scopes:
-   - `https://www.googleapis.com/auth/youtube.upload`
-   - `https://www.googleapis.com/auth/youtube.readonly`
-   - `https://www.googleapis.com/auth/youtube`
-7. Click **Save**.
-
----
-
-## 📋 Production Environment Variables Reference
-
-### Railway (Backend)
+### 4. Configure Your Local `.env` File
+Create or update `.env` in your project root:
 ```env
-NODE_ENV=production
 PORT=5173
 HOST=0.0.0.0
-DATA_DIR=/app/data
-RAILWAY_RUN_UID=0
+NODE_ENV=production
 ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 SIGNING_SECRET=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your_client_secret
-GOOGLE_REDIRECT_URI=https://clapclip.vercel.app/api/auth/callback
-FRONTEND_URL=https://clapclip.vercel.app
-ALLOWED_ORIGINS=https://clapclip.vercel.app
-YTDLP_COOKIES_B64=
-API_SECRET=
+GOOGLE_REDIRECT_URI=https://<YOUR-VERCEL-DOMAIN>/api/auth/callback
+FRONTEND_URL=https://<YOUR-VERCEL-DOMAIN>
+ALLOWED_ORIGINS=https://<YOUR-VERCEL-DOMAIN>
 ```
 
-### Vercel (Frontend)
-```env
-# Optional: leave empty when using vercel.json proxy rewrite
-VITE_API_BASE_URL=
+---
+
+### 5. Daily Routine: Run `npm run go-live`
+Whenever you want ClapClip to be live for yourself or others, run one single command:
+```powershell
+npm run go-live
 ```
+
+**What the automated script does:**
+1. Starts `cloudflared tunnel --url http://localhost:5173` and captures the generated `https://*.trycloudflare.com` URL.
+2. Updates the destination in `vercel.json` with the new tunnel URL.
+3. Automatically runs `git commit -m "chore: update tunnel URL"` and `git push` so Vercel redeploys automatically.
+4. Boots the production backend with `PUBLIC_BACKEND_URL` pointing to the tunnel.
+5. Prints clear status links and instructions:
+   ```text
+   ======================================================================
+   🎉 CLAPCLIP STUDIO IS GOING LIVE!
+   ======================================================================
+   📡 Cloudflare Tunnel URL: https://rapid-words-example.trycloudflare.com
+   🌐 Vercel Frontend URL:   https://clapclip.vercel.app
+   ⚡ Deployment Status:     Live in about 1 minute after the Vercel deploy finishes.
+   💻 Host PC Power Note:    Keep this PC awake while running (prevent Windows sleep).
+   🛑 Stop Service:          Press Ctrl+C to stop both the tunnel and server cleanly.
+   ======================================================================
+   ```
+6. **Graceful Shutdown**: When you are finished, press `Ctrl+C` to stop both the tunnel and the backend server cleanly.
+
+> [!IMPORTANT]
+> **Keep Your PC Awake**:
+> While the server is live, your Windows PC must not enter Sleep mode:
+> - Open Windows **Settings** → **System** → **Power & battery** → **Screen and sleep**.
+> - Set **When plugged in, put my device to sleep after** to **Never**.
+> - Or run PowerShell: `powercfg /change standby-timeout-ac 0`
+
+---
+
+## 🏛️ Method 2: Alternative Cloud Container (Railway / Docker)
+
+If you prefer 24/7 cloud hosting without running your PC:
+
+### Step 1: Attach Persistent Storage Volume & Permissions
+ClapClip stores its SQLite database and temporary rendering jobs inside `DATA_DIR` (`/app/data`).
+
+1. In Railway service view, click **+ Add Volume** (or go to Service Settings → Volumes).
+2. Set Mount Path to `/app/data`.
+3. If Railway volume mounts as root, set the environment variable:
+   ```text
+   RAILWAY_RUN_UID=0
+   ```
+
+### Step 2: Configure Environment Variables
+| Variable | Value | Description |
+|---|---|---|
+| `NODE_ENV` | `production` | Production mode. |
+| `PORT` | `5173` | Internal listening port. |
+| `DATA_DIR` | `/app/data` | Persistent volume mount. |
+| `RAILWAY_RUN_UID` | `0` | Volume root ownership bypass. |
+| `ENCRYPTION_KEY` | *(32+ char hex key)* | Secret key for token encryption. |
+| `SIGNING_SECRET` | *(32+ char hex key)* | Secret key for HMAC download links. |
+| `GOOGLE_CLIENT_ID` | `xxx.apps.googleusercontent.com` | Google Cloud OAuth Client ID. |
+| `GOOGLE_CLIENT_SECRET` | `GOCSPX-xxx` | Google Cloud OAuth Client Secret. |
+| `GOOGLE_REDIRECT_URI` | `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback` | Callback URL through Vercel proxy. |
+| `FRONTEND_URL` | `https://<YOUR-VERCEL-DOMAIN>` | Your Vercel frontend URL. |
+| `ALLOWED_ORIGINS` | `https://<YOUR-VERCEL-DOMAIN>` | CORS allowed origin. |
 
 ---
 
 ## 🛠️ Verification & Troubleshooting Checklist
 
-1. **Volume Not Writable / Crash on Boot**:
-   If the container exits immediately with `FATAL: DATA_DIR not writable — set RAILWAY_RUN_UID=0 or fix volume permissions`, set `RAILWAY_RUN_UID=0` in Railway environment variables.
-2. **Safari / iOS Cookie Blocking**:
-   With the Vercel proxy in `vercel.json`, all `/api` calls are first-party and use `SameSite=Lax; Secure` cookies. If you connect directly without the proxy, cookies require `SameSite=None; Secure`.
-3. **Large Clip Download Fails via Vercel**:
-   Large video downloads do not go through Vercel's proxy. Verify that `SIGNING_SECRET` is set in Railway so `GET /api/clips/:jobId/file-link` returns valid signed links pointing directly to Railway.
-4. **OAuth Redirect Mismatch**:
-   If Google displays `redirect_uri_mismatch`, ensure `GOOGLE_REDIRECT_URI` matches the exact URI registered in Google Cloud Console.
-5. **Data Persistence Across Deploys**:
-   Ensure the Railway Volume is mounted to `/app/data` so that `clipper.db`, logs, and temporary clip states persist safely across restarts.
-6. **iOS 'Save to Photos' Fails with CORS error**:
-   The iOS Web Share flow fetches the clip directly from Railway using a signed URL (`fetch(signedUrl) → blob → navigator.share`). Ensure `ALLOWED_ORIGINS` in Railway includes the exact Vercel frontend URL (e.g. `https://clapclip.vercel.app`), so that Railway sends `Access-Control-Allow-Origin` and `Access-Control-Expose-Headers: Content-Disposition, Content-Length, Content-Range, Accept-Ranges`.
+1. **"Server is offline, please try again later" Banner**:
+   If the frontend shows the red server offline banner, it means `/api/health` failed to respond:
+   - If using Method 1 (PC + Tunnel): Verify that `npm run go-live` is currently running in your terminal.
+   - Wait ~60 seconds after running `go-live` for Vercel to finish redeploying the updated `vercel.json`.
+   - Click the **Retry** button on the banner once the deploy finishes.
+2. **Tunnel URLs and Polling**:
+   Cloudflare Quick Tunnels use standard HTTP long-polling every 1.5 seconds. No Server-Sent Events (SSE) or WebSockets are required.
+3. **Large Clip Download Fails / CORS on iOS**:
+   The iOS "Save to Photos" flow downloads the clip file directly from the tunnel/backend (`fetch(signedUrl) → blob → navigator.share`). Verify `ALLOWED_ORIGINS` includes your exact Vercel frontend URL so cross-origin response headers (`Content-Disposition, Content-Length`) are accessible.
+4. **OAuth Error: `redirect_uri_mismatch`**:
+   Ensure `https://<YOUR-VERCEL-DOMAIN>/api/auth/callback` is registered under **Authorized redirect URIs** in Google Cloud Console.

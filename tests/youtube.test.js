@@ -44,97 +44,168 @@ async function runTests() {
     await db.runQuery("DELETE FROM uploads");
     await db.runQuery("DELETE FROM playlists");
     
-    // 3. Test saveChannel & getChannels
-    const testChannel = {
+    const ownerA = 'visitor_owner_alice_12345';
+    const ownerB = 'visitor_owner_bob_67890';
+
+    // 3. Test saveChannel & getChannels scoped to ownerA
+    const testChannelA = {
       channelId: 'UC123456789',
-      channelName: 'Test Creator',
-      channelAvatar: 'https://avatar.url',
-      clientId: 'client_id_secret',
-      clientSecret: 'client_secret_secret',
-      accessToken: 'access_123',
-      refreshToken: 'refresh_123',
+      ownerId: ownerA,
+      channelName: 'Alice YouTube Channel',
+      channelAvatar: 'https://avatar.url/alice',
+      clientId: 'client_id_secret_a',
+      clientSecret: 'client_secret_secret_a',
+      accessToken: 'access_alice',
+      refreshToken: 'refresh_alice',
       expiresAt: Date.now() + 3600000
     };
     
-    await db.saveChannel(testChannel);
-    console.log('✓ saveChannel succeeded.');
+    await db.saveChannel(testChannelA);
+    console.log('✓ saveChannel succeeded for ownerA.');
     
-    const channels = await db.getChannels();
-    assert.strictEqual(channels.length, 1);
-    assert.strictEqual(channels[0].channelId, 'UC123456789');
-    assert.strictEqual(channels[0].channelName, 'Test Creator');
-    assert.strictEqual(channels[0].status, 'connected');
-    console.log('✓ getChannels matched successfully.');
+    // Test ownerA can see their channel
+    const channelsA = await db.getChannels(ownerA);
+    assert.strictEqual(channelsA.length, 1);
+    assert.strictEqual(channelsA[0].channelId, 'UC123456789');
+    assert.strictEqual(channelsA[0].channelName, 'Alice YouTube Channel');
+    assert.strictEqual(channelsA[0].status, 'connected');
+    console.log('✓ getChannels matched successfully for ownerA.');
     
+    // CRITICAL MULTI-TENANT TEST: ownerB sees NOTHING connected
+    const channelsB = await db.getChannels(ownerB);
+    assert.strictEqual(channelsB.length, 0, 'CRITICAL: ownerB must NOT see channels owned by ownerA!');
+    
+    // Unauthenticated/unidentified visitor sees NOTHING
+    const emptyVisitorChannels = await db.getChannels(null);
+    assert.strictEqual(emptyVisitorChannels.length, 0, 'CRITICAL: Visitor without ownerId must see empty channel list!');
+    console.log('✓ Per-visitor channel isolation verified: Visitor B cannot see Visitor A channel.');
+
     // 4. Test getChannelCredentials
-    const creds = await db.getChannelCredentials('UC123456789');
-    assert.ok(creds);
-    assert.strictEqual(creds.client_secret, 'client_secret_secret');
-    assert.strictEqual(creds.refresh_token, 'refresh_123');
-    console.log('✓ getChannelCredentials retrieved secrets correctly.');
+    const credsA = await db.getChannelCredentials('UC123456789', ownerA);
+    assert.ok(credsA);
+    assert.strictEqual(credsA.client_secret, 'client_secret_secret_a');
+    assert.strictEqual(credsA.refresh_token, 'refresh_alice');
+    console.log('✓ getChannelCredentials retrieved secrets correctly for ownerA.');
+
+    const credsB = await db.getChannelCredentials('UC123456789', ownerB);
+    assert.strictEqual(credsB, null, 'CRITICAL: ownerB must NOT access credentials of ownerA channel!');
+    console.log('✓ Credential isolation verified: 404/null returned for unowned channel request.');
     
-    // 5. Test updateChannelTokens
-    await db.updateChannelTokens('UC123456789', 'new_access_token', 9999999999);
-    const updatedCreds = await db.getChannelCredentials('UC123456789');
-    assert.strictEqual(updatedCreds.access_token, 'new_access_token');
-    assert.strictEqual(updatedCreds.expires_at, 9999999999);
-    console.log('✓ updateChannelTokens updated tokens correctly.');
+    // 5. Multi-Tenant Channel Independence:
+    // Both Alice and Bob connect the SAME YouTube channel ID, each keeping independent tokens!
+    const testChannelB = {
+      channelId: 'UC123456789',
+      ownerId: ownerB,
+      channelName: 'Alice YouTube Channel (Bob View)',
+      channelAvatar: 'https://avatar.url/alice',
+      clientId: 'client_id_secret_b',
+      clientSecret: 'client_secret_secret_b',
+      accessToken: 'access_bob',
+      refreshToken: 'refresh_bob',
+      expiresAt: Date.now() + 7200000
+    };
+    await db.saveChannel(testChannelB);
     
-    // 6. Test savePlaylists & getCachedPlaylists
+    const credsBAfterConnect = await db.getChannelCredentials('UC123456789', ownerB);
+    assert.ok(credsBAfterConnect);
+    assert.strictEqual(credsBAfterConnect.refresh_token, 'refresh_bob');
+    // Ensure Alice credentials were NOT overwritten
+    const credsARecheck = await db.getChannelCredentials('UC123456789', ownerA);
+    assert.strictEqual(credsARecheck.refresh_token, 'refresh_alice');
+    console.log('✓ Multi-tenant independence verified: Same YouTube channel can be connected by two visitors with isolated tokens.');
+
+    // 6. Test updateChannelTokens
+    await db.updateChannelTokens('UC123456789', ownerA, 'new_access_token_a', 9999999999);
+    const updatedCredsA = await db.getChannelCredentials('UC123456789', ownerA);
+    assert.strictEqual(updatedCredsA.access_token, 'new_access_token_a');
+    assert.strictEqual(updatedCredsA.expires_at, 9999999999);
+    console.log('✓ updateChannelTokens updated tokens correctly for ownerA.');
+    
+    // 7. Test savePlaylists & getCachedPlaylists
     const testPlaylists = [
       { id: 'PL1', title: 'Tutorials' },
       { id: 'PL2', title: 'Highlights' }
     ];
-    await db.savePlaylists('UC123456789', testPlaylists);
-    console.log('✓ savePlaylists succeeded.');
+    await db.savePlaylists('UC123456789', ownerA, testPlaylists);
+    console.log('✓ savePlaylists succeeded for ownerA.');
     
-    const cachedPlaylists = await db.getCachedPlaylists('UC123456789');
-    assert.strictEqual(cachedPlaylists.length, 2);
-    assert.strictEqual(cachedPlaylists[0].id, 'PL1');
-    assert.strictEqual(cachedPlaylists[0].title, 'Tutorials');
-    console.log('✓ getCachedPlaylists retrieved cached playlists correctly.');
+    const cachedPlaylistsA = await db.getCachedPlaylists('UC123456789', ownerA);
+    assert.strictEqual(cachedPlaylistsA.length, 2);
+    assert.strictEqual(cachedPlaylistsA[0].id, 'PL1');
+    assert.strictEqual(cachedPlaylistsA[0].title, 'Tutorials');
     
-    // 7. Test createUploadLog & getUploadLogs
+    const cachedPlaylistsB = await db.getCachedPlaylists('UC123456789', ownerB);
+    assert.strictEqual(cachedPlaylistsB.length, 0, 'CRITICAL: Playlists must be isolated per owner!');
+    console.log('✓ getCachedPlaylists verified with strict owner isolation.');
+    
+    // 8. Test createUploadLog & getUploadLogs
     const testUpload = {
       videoId: 'dQw4w9WgXcQ',
       title: 'Testing Clip Upload Log',
       startTime: 5.0,
       endTime: 15.0,
       playlistId: 'PL1',
-      channelId: 'UC123456789'
+      channelId: 'UC123456789',
+      ownerId: ownerA
     };
     
     const logId = await db.createUploadLog(testUpload);
     assert.ok(logId);
-    console.log('✓ createUploadLog succeeded.');
+    console.log('✓ createUploadLog succeeded with ownerA.');
     
-    let logs = await db.getUploadLogs();
-    assert.strictEqual(logs.length, 1);
-    assert.strictEqual(logs[0].id, logId);
-    assert.strictEqual(logs[0].status, 'pending');
-    assert.strictEqual(logs[0].channelName, 'Test Creator');
-    assert.strictEqual(logs[0].playlistTitle, 'Tutorials');
-    console.log('✓ getUploadLogs retrieved initial log successfully.');
+    let logsA = await db.getUploadLogs(ownerA);
+    assert.strictEqual(logsA.length, 1);
+    assert.strictEqual(logsA[0].id, logId);
+    assert.strictEqual(logsA[0].status, 'pending');
+    assert.strictEqual(logsA[0].channelName, 'Alice YouTube Channel');
+    assert.strictEqual(logsA[0].playlistTitle, 'Tutorials');
     
-    // 8. Test updateUploadLog (completed)
+    let logsB = await db.getUploadLogs(ownerB);
+    assert.strictEqual(logsB.length, 0, 'CRITICAL: Upload history must never leak across visitor sessions!');
+    console.log('✓ getUploadLogs verified with strict per-visitor privacy.');
+    
+    // 9. Test updateUploadLog (completed)
     await db.updateUploadLog(logId, 'completed', { youtubeVideoId: 'newYTVideoId' });
-    logs = await db.getUploadLogs();
-    assert.strictEqual(logs[0].status, 'completed');
-    assert.strictEqual(logs[0].youtubeVideoId, 'newYTVideoId');
+    logsA = await db.getUploadLogs(ownerA);
+    assert.strictEqual(logsA[0].status, 'completed');
+    assert.strictEqual(logsA[0].youtubeVideoId, 'newYTVideoId');
     console.log('✓ updateUploadLog (completed) matched successfully.');
     
-    // 9. Test deleteChannel (cascade test)
-    await db.deleteChannel('UC123456789');
-    const emptyChannels = await db.getChannels();
-    assert.strictEqual(emptyChannels.length, 0);
+    // 10. Test deleteChannel (cascade test)
+    await db.deleteChannel('UC123456789', ownerA);
+    const emptyChannelsA = await db.getChannels(ownerA);
+    assert.strictEqual(emptyChannelsA.length, 0);
     
-    const emptyPlaylists = await db.getCachedPlaylists('UC123456789');
-    assert.strictEqual(emptyPlaylists.length, 0);
+    const emptyPlaylistsA = await db.getCachedPlaylists('UC123456789', ownerA);
+    assert.strictEqual(emptyPlaylistsA.length, 0);
     
-    const emptyLogs = await db.getUploadLogs();
-    assert.strictEqual(emptyLogs.length, 0);
-    console.log('✓ deleteChannel successfully cascade-deleted playlists and upload logs.');
+    const emptyLogsA = await db.getUploadLogs(ownerA);
+    assert.strictEqual(emptyLogsA.length, 0);
     
+    // Ensure Bob's connection is intact after Alice disconnected hers
+    const bStillConnected = await db.getChannels(ownerB);
+    assert.strictEqual(bStillConnected.length, 1, 'Deleting Alice connection must not affect Bob connection!');
+    console.log('✓ deleteChannel successfully deleted only caller channel and cascaded logs.');
+    
+    // 11. Test ADMIN_CLAIM_TOKEN
+    process.env.ADMIN_CLAIM_TOKEN = 'secret_admin_claim_token_123';
+    // Insert an orphaned row with NULL owner_id
+    await db.runQuery(`
+      INSERT INTO channels (channel_id, owner_id, channel_name, status, created_at)
+      VALUES ('UC_ORPHAN', NULL, 'Orphaned Channel', 'connected', 1000)
+    `);
+    
+    // Verify orphaned row is hidden from all visitors
+    const hiddenFromA = await db.getChannels(ownerA);
+    assert.strictEqual(hiddenFromA.length, 0);
+    
+    // Claim orphaned row using token
+    await db.claimOrphanedRows(ownerA, 'secret_admin_claim_token_123');
+    const claimedByA = await db.getChannels(ownerA);
+    assert.strictEqual(claimedByA.length, 1);
+    assert.strictEqual(claimedByA[0].channelId, 'UC_ORPHAN');
+    console.log('✓ claimOrphanedRows successfully claimed unowned rows using ADMIN_CLAIM_TOKEN.');
+
     console.log('\n--- All Database Tests Passed Successfully! ---');
 
   } finally {

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import fs from 'fs';
 import { requireAuth } from '../middleware/auth.js';
 import { AppError, ErrorCodes } from '../utils/errors.js';
-import { createClipJob, getJob, cancelJob, isValidUUID } from '../services/jobManager.js';
+import { createClipJob, getJob, cancelJob, clearAllJobs, isValidUUID } from '../services/jobManager.js';
 import { generateFileSignature, verifyFileSignature, getDirectBackendOrigin } from '../services/signing.js';
 
 const router = Router();
@@ -83,12 +83,24 @@ router.get('/:jobId/status', requireAuth, (req, res) => {
     status: job.status,
     stage: job.stage,
     progress: job.progress,
+    speed: job.speed || null,
+    eta: job.eta || null,
     title: job.title,
     error: job.error,
     details: job.details,
     fileSize: job.fileSize,
     durationMs: job.durationMs || 0,
     lastProgressAt: job.lastProgressAt || job.createdAt || Date.now()
+  });
+});
+
+// DELETE /api/clips - Clear all clips and temporary files from media bin
+router.delete('/', requireAuth, (req, res) => {
+  const count = clearAllJobs();
+  res.json({
+    success: true,
+    message: 'Media bin cleared.',
+    clearedCount: count
   });
 });
 

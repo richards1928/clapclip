@@ -120,12 +120,15 @@ Configure your `.env` keys:
 | `GOOGLE_CLIENT_ID` | Google Cloud OAuth 2.0 Web Client ID. | **Required** for YouTube Upload & Playlists |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth 2.0 Web Client Secret. | **Required** for YouTube Upload & Playlists |
 | `ENCRYPTION_KEY` | 32+ character key used to encrypt OAuth refresh tokens at rest in SQLite. | **Required** |
+| `API_SECRET` | Secret key used for signing per-visitor session cookies and Bearer authorization. | **Recommended** |
+| `APP_BASE_URL` | Canonical app domain URL (e.g. `https://clapclip-lordwillprovide.vercel.app`). Used for Google OAuth redirect URIs. | **Required** in production |
 | `HOST` | Network interface binding. Set to `0.0.0.0` to allow phones on the same Wi-Fi. | Optional (Default: `0.0.0.0`) |
 | `PORT` | Web server listening port. | Optional (Default: `5173`) |
 | `COOKIES_FILE` | Path to a Netscape `cookies.txt` file (for age-restricted or private clips). | Optional |
 | `YTDLP_PLAYER_CLIENTS` | Extractor client chain passed on retry attempt 2 (e.g. `default,web_safari`). | Optional (Default: `default,web_safari`) |
 | `YTDLP_PATH` | Explicit path to a custom `yt-dlp` executable if not using `./bin/`. | Optional |
 | `DATABASE_PATH` | Path to SQLite database file. | Optional (Default: `./clipper.db`) |
+| `ADMIN_CLAIM_TOKEN` | Secret token to claim orphaned channels created prior to multi-tenant isolation. | Optional |
 
 > [!TIP]
 > Generate a secure `ENCRYPTION_KEY` via terminal:

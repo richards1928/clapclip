@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "backup": "node src/backup.js",
     "update:ytdlp": "node scripts/update_ytdlp.js",
+    "go-live": "node scripts/go_live.js",
     "test": "node tests/youtube.test.js && node tests/phase3_engine.test.js",
     "start": "node server/index.js"
   },

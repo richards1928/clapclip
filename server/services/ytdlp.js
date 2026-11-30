@@ -206,6 +206,7 @@ export async function downloadSourceVideo({
   jobId = 'unknown',
   req = null,
   onActivity = null,
+  onProgress = null,
   timeoutMs = DEFAULT_YTDLP_TIMEOUT_MS
 }) {
   if (!videoId || !validateVideoId(videoId)) {
@@ -222,6 +223,7 @@ export async function downloadSourceVideo({
 
   // 1. Build base arguments array (Strictly array arguments, no shell strings)
   const baseArgs = [
+    '--newline',
     '--ffmpeg-location', ffmpegBinary,
     '--js-runtimes', 'node',
     '-f', FORMAT_CHAIN,
@@ -283,6 +285,7 @@ export async function downloadSourceVideo({
         operation: `yt-dlp-attempt-${attempt}`,
         req,
         onActivity,
+        onProgress,
         timeoutErrorCode: ErrorCodes.YTDLP_TIMEOUT,
         failedErrorCode: ErrorCodes.YTDLP_FAILED
       });

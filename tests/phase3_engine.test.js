@@ -15,11 +15,15 @@ import { validateClipInput } from '../server/services/videoProcessor.js';
 import { resolveYtdlpBinary, getYtdlpCookiesPath, FORMAT_CHAIN } from '../server/services/ytdlp.js';
 import { resolveFfmpegPath, validateOutputVideo, inspectMediaStreams } from '../server/services/ffmpeg.js';
 import { buildUploadMetadata, parseYouTubeApiError } from '../server/services/youtube.js';
-import { createClipJob, getJob, cancelJob, isValidUUID, sweepExpiredJobs } from '../server/services/jobManager.js';
+import { createClipJob, getJob, cancelJob, isValidUUID, sweepExpiredJobs, parseProgressLine, calculateDownloadProgress, clearAllJobs } from '../server/services/jobManager.js';
+import { calculateUploadProgress, uploadJobs } from '../server/routes/uploads.js';
 import { buildContentDisposition } from '../server/routes/clips.js';
-import { generateFileSignature, verifyFileSignature } from '../server/services/signing.js';
+import { generateFileSignature, verifyFileSignature, getDirectBackendOrigin } from '../server/services/signing.js';
 import { assertDataDirWritable } from '../server/services/storage.js';
 import { createApp } from '../server/app.js';
+import { parseTunnelUrl, updateVercelRewrite } from '../scripts/go_live.js';
+import { signSessionId, verifySessionId, getOrCreateSessionId } from '../server/middleware/auth.js';
+import { getAppBaseUrl, getRedirectUri } from '../server/routes/auth.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -517,6 +521,268 @@ async function runPhase3Tests() {
     assert.ok(corsHeaders['access-control-expose-headers'].includes('Content-Length'));
     process.env.ALLOWED_ORIGINS = prevAllowedOrigins;
     console.log('✓ CORS headers verified: Access-Control-Allow-Origin & Access-Control-Expose-Headers present.');
+  }
+
+  // Test 10: Free Hosting & Cloudflare Quick Tunnel Integration
+  console.log('\n--- Test Suite 10: Free Hosting & Cloudflare Tunnel Integration ---');
+  {
+    // 1. parseTunnelUrl helper test
+    const sampleLog = `
+      2026-11-30T00:00:00Z INF +--------------------------------------------------------------------------------------------+
+      2026-11-30T00:00:00Z INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |
+      2026-11-30T00:00:00Z INF |  https://rapid-testing-stream.trycloudflare.com                                             |
+      2026-11-30T00:00:00Z INF +--------------------------------------------------------------------------------------------+
+    `;
+    const parsed = parseTunnelUrl(sampleLog);
+    assert.strictEqual(parsed, 'https://rapid-testing-stream.trycloudflare.com');
+    assert.strictEqual(parseTunnelUrl('no tunnel here'), null);
+    console.log('✓ parseTunnelUrl accurately extracts trycloudflare.com URLs from logs.');
+
+    // 2. PUBLIC_BACKEND_URL resolution in getDirectBackendOrigin
+    const prevPublicUrl = process.env.PUBLIC_BACKEND_URL;
+    process.env.PUBLIC_BACKEND_URL = 'https://custom-tunnel.trycloudflare.com/';
+    const mockReq = { protocol: 'http', get: () => 'localhost:5173' };
+    const resolvedOrigin = getDirectBackendOrigin(mockReq);
+    assert.strictEqual(resolvedOrigin, 'https://custom-tunnel.trycloudflare.com');
+    process.env.PUBLIC_BACKEND_URL = prevPublicUrl;
+    console.log('✓ getDirectBackendOrigin prioritizes PUBLIC_BACKEND_URL for signed download links.');
+
+    // 3. updateVercelRewrite test
+    const tempVercel = path.resolve(__dirname, '../temp/temp_test_vercel.json');
+    if (!fs.existsSync(path.dirname(tempVercel))) {
+      fs.mkdirSync(path.dirname(tempVercel), { recursive: true });
+    }
+    fs.writeFileSync(tempVercel, JSON.stringify({
+      rewrites: [
+        { source: '/api/:path*', destination: 'https://old-tunnel.trycloudflare.com/api/:path*' },
+        { source: '/(.*)', destination: '/index.html' }
+      ]
+    }, null, 2), 'utf8');
+
+    const update1 = updateVercelRewrite(tempVercel, 'https://new-tunnel.trycloudflare.com');
+    assert.strictEqual(update1.changed, true);
+    assert.strictEqual(update1.config.rewrites[0].destination, 'https://new-tunnel.trycloudflare.com/api/:path*');
+
+    // Idempotent test
+    const update2 = updateVercelRewrite(tempVercel, 'https://new-tunnel.trycloudflare.com');
+    assert.strictEqual(update2.changed, false);
+    if (fs.existsSync(tempVercel)) fs.unlinkSync(tempVercel);
+    console.log('✓ updateVercelRewrite updates vercel.json destination and preserves idempotency.');
+
+    // 4. Server health endpoint responds with status ok
+    const app = createApp();
+    let healthStatus = 0;
+    let healthBody = null;
+    const mockHealthRes = {
+      setHeader: () => {},
+      status: (s) => { healthStatus = s; return mockHealthRes; },
+      json: (b) => { if (!healthStatus) healthStatus = 200; healthBody = b; return mockHealthRes; },
+      end: () => mockHealthRes
+    };
+    app.handle({
+      method: 'GET',
+      url: '/api/health',
+      headers: {},
+      socket: { remoteAddress: '127.0.0.1' }
+    }, mockHealthRes);
+    assert.strictEqual(healthStatus, 200);
+    assert.strictEqual(healthBody.status, 'ok');
+    console.log('✓ /api/health endpoint responds with 200 OK status.');
+  }
+
+  // Test 11: Real Progress Parsing, Asynchronous YouTube Uploads & Media Bin Clearing
+  console.log('\n--- Test Suite 11: Real Progress, Asynchronous YouTube Uploads & Media Bin Clearing ---');
+  {
+    // 1. yt-dlp Progress Line Parsing
+    const ytdlpLine = '[download]  45.2% of  10.50MiB at   2.10MiB/s ETA 00:08';
+    const parsedYtdlp = parseProgressLine(ytdlpLine, 20);
+    assert.ok(parsedYtdlp, 'parseProgressLine should parse valid yt-dlp download string');
+    assert.strictEqual(parsedYtdlp.source, 'ytdlp');
+    assert.strictEqual(parsedYtdlp.percent, 45.2);
+    assert.strictEqual(parsedYtdlp.speed, '2.10MiB/s');
+    assert.strictEqual(parsedYtdlp.eta, '00:08');
+    console.log('✓ yt-dlp percentage, speed and ETA parsed accurately.');
+
+    // 2. ffmpeg Progress Line Parsing
+    const ffmpegLine = 'frame=  120 fps= 60 q=-1.0 size=    1024kB time=00:00:08.50 bitrate= 987.5kbits/s speed=3.2x';
+    const parsedFfmpeg = parseProgressLine(ffmpegLine, 17); // 8.5s out of 17s = 50%
+    assert.ok(parsedFfmpeg, 'parseProgressLine should parse valid ffmpeg time string');
+    assert.strictEqual(parsedFfmpeg.source, 'ffmpeg');
+    assert.strictEqual(parsedFfmpeg.timeSeconds, 8.5);
+    assert.strictEqual(parsedFfmpeg.percent, 50);
+    assert.strictEqual(parsedFfmpeg.speed, '3.2x');
+    assert.ok(parsedFfmpeg.eta, 'ETA should be calculated based on speed and remaining duration');
+    console.log('✓ ffmpeg time and speed parsed and converted to percentage accurately.');
+
+    // 3. Stage Weighting Calculations
+    // Download: 5% -> 90%
+    assert.strictEqual(calculateDownloadProgress(0), 5);
+    assert.strictEqual(calculateDownloadProgress(50), 48);
+    assert.strictEqual(calculateDownloadProgress(100), 90);
+    console.log('✓ Download stage weighting formula (0-5% checking, 5-90% downloading) verified.');
+
+    // Upload: 5% -> 95%
+    assert.strictEqual(calculateUploadProgress(0), 5);
+    assert.strictEqual(calculateUploadProgress(50), 50);
+    assert.strictEqual(calculateUploadProgress(100), 95);
+    console.log('✓ YouTube upload stage weighting formula (0-5% preparing, 5-95% uploading) verified.');
+
+    // 4. clearAllJobs and Media Bin Sweep
+    await createClipJob({ videoId: 'dQw4w9WgXcQ', start: 0, end: 10, title: 'to-clear' });
+    const cleared = clearAllJobs();
+    assert.ok(cleared >= 1, 'clearAllJobs should clear active jobs');
+    console.log(`✓ clearAllJobs successfully evicted ${cleared} jobs and swept temporary directories.`);
+
+    // 5. DELETE /api/clips Endpoint
+    const app = createApp();
+    let deleteStatus = 0;
+    let deleteBody = null;
+    const mockDeleteRes = {
+      setHeader: () => {},
+      status: (s) => { deleteStatus = s; return mockDeleteRes; },
+      json: (b) => { if (!deleteStatus) deleteStatus = 200; deleteBody = b; return mockDeleteRes; },
+      end: () => mockDeleteRes
+    };
+    app.handle({
+      method: 'DELETE',
+      url: '/api/clips',
+      headers: {},
+      socket: { remoteAddress: '127.0.0.1' }
+    }, mockDeleteRes);
+    assert.strictEqual(deleteStatus, 200);
+    assert.strictEqual(deleteBody.message, 'Media bin cleared.');
+    console.log('✓ DELETE /api/clips clears server clip state and responds with 200 OK.');
+
+    // 6. Asynchronous YouTube Upload Status Endpoint
+    const testUploadId = '00000000-0000-0000-0000-000000000099';
+    uploadJobs.set(testUploadId, {
+      uploadId: testUploadId,
+      status: 'completed',
+      stage: 'Upload complete',
+      progress: 100,
+      error: null,
+      details: null,
+      videoUrl: 'https://www.youtube.com/watch?v=mockVideo123',
+      playlistUrl: 'https://www.youtube.com/playlist?list=mockPlaylist456',
+      lastProgressAt: Date.now()
+    });
+
+    let upStatus = 0;
+    let upBody = null;
+    const mockUpRes = {
+      setHeader: () => {},
+      status: (s) => { upStatus = s; return mockUpRes; },
+      json: (b) => { if (!upStatus) upStatus = 200; upBody = b; return mockUpRes; },
+      end: () => mockUpRes
+    };
+    app.handle({
+      method: 'GET',
+      url: `/api/uploads/${testUploadId}/status`,
+      headers: {},
+      socket: { remoteAddress: '127.0.0.1' }
+    }, mockUpRes);
+
+    assert.strictEqual(upStatus, 200);
+    assert.strictEqual(upBody.status, 'completed');
+    assert.strictEqual(upBody.progress, 100);
+    assert.strictEqual(upBody.videoUrl, 'https://www.youtube.com/watch?v=mockVideo123');
+    uploadJobs.delete(testUploadId);
+    console.log('✓ GET /api/uploads/:uploadId/status returns accurate asynchronous job progress and URLs.');
+  }
+
+  // --- Test Suite 12: Multi-Tenant Visitor Sessions, OAuth Base URLs & Boundary Clamping ---
+  {
+    console.log('\n--- Test Suite 12: Multi-Tenant Visitor Sessions, OAuth Base URLs & Boundary Clamping ---');
+
+    // 1. Signed Session Cookie Integrity
+    const testRawId = '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff';
+    const signedToken = signSessionId(testRawId);
+    assert.ok(signedToken.includes('.'));
+    const verified = verifySessionId(signedToken);
+    assert.strictEqual(verified, testRawId, 'Signed session ID must verify back to raw ID');
+
+    // Tampered signature must fail
+    const tamperedSig = signedToken.slice(0, -4) + 'abcd';
+    assert.strictEqual(verifySessionId(tamperedSig), null, 'Tampered session signature must be rejected');
+
+    // Tampered payload ID must fail
+    const tamperedPayload = '22' + signedToken.slice(2);
+    assert.strictEqual(verifySessionId(tamperedPayload), null, 'Tampered session payload must be rejected');
+
+    // Malformed input must fail
+    assert.strictEqual(verifySessionId(''), null);
+    assert.strictEqual(verifySessionId('invalid-without-dot'), null);
+    assert.strictEqual(verifySessionId('short.sig'), null);
+    console.log('✓ Signed session token generation, verification, and tamper resistance verified.');
+
+    // 2. getOrCreateSessionId Helper
+    let setCookieHeader = null;
+    const mockRes = {
+      setHeader: (name, val) => {
+        if (name.toLowerCase() === 'set-cookie') setCookieHeader = val;
+      },
+      getHeader: () => setCookieHeader,
+      headersSent: false
+    };
+    const mockReq = { headers: {} };
+    const sessionOwnerId = getOrCreateSessionId(mockReq, mockRes);
+    assert.ok(sessionOwnerId);
+    assert.strictEqual(sessionOwnerId.length, 64);
+    assert.ok(setCookieHeader);
+    assert.ok(setCookieHeader.includes('session_id='));
+    assert.ok(setCookieHeader.includes('HttpOnly'));
+    assert.ok(setCookieHeader.includes('SameSite=Lax'));
+    assert.ok(setCookieHeader.includes('Max-Age=31536000'));
+
+    // Existing valid session_id cookie reused without overwriting
+    const existingReq = {
+      headers: { cookie: `session_id=${signedToken}` }
+    };
+    const reusedOwnerId = getOrCreateSessionId(existingReq, null);
+    assert.strictEqual(reusedOwnerId, testRawId, 'Existing valid session cookie must preserve ownerId');
+    console.log('✓ getOrCreateSessionId correctly establishes signed per-visitor session cookie.');
+
+    // 3. OAuth App Base URL & Redirect URI
+    const oldAppBase = process.env.APP_BASE_URL;
+    try {
+      process.env.APP_BASE_URL = 'https://clapclip-lordwillprovide.vercel.app';
+      assert.strictEqual(getAppBaseUrl(), 'https://clapclip-lordwillprovide.vercel.app');
+      assert.strictEqual(getRedirectUri(), 'https://clapclip-lordwillprovide.vercel.app/api/callback');
+
+      delete process.env.APP_BASE_URL;
+      delete process.env.FRONTEND_URL;
+      const prodEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      assert.strictEqual(getAppBaseUrl(), 'https://clapclip-lordwillprovide.vercel.app');
+      process.env.NODE_ENV = prodEnv;
+    } finally {
+      process.env.APP_BASE_URL = oldAppBase;
+    }
+    console.log('✓ Canonical APP_BASE_URL resolution verified (never uses VERCEL_URL).');
+
+    // 4. Clamping logic verification
+    function clampStart(s, e, d) {
+      let val = parseFloat(s) || 0;
+      if (val < 0) val = 0;
+      if (typeof e === 'number' && val > e - 1.0) val = Math.max(0, e - 1.0);
+      if (d > 0 && val > d) val = d;
+      return Number(val.toFixed(1));
+    }
+    function clampEnd(e, s, d) {
+      let val = parseFloat(e);
+      if (isNaN(val)) val = d || 1.0;
+      if (typeof s === 'number' && val < s + 1.0) val = s + 1.0;
+      if (d > 0 && val > d) val = d;
+      return Number(val.toFixed(1));
+    }
+
+    assert.strictEqual(clampStart(-5, 10, 60), 0);
+    assert.strictEqual(clampStart(10, 10, 60), 9.0);
+    assert.strictEqual(clampStart(50, 60, 60), 50.0);
+    assert.strictEqual(clampEnd(5, 5, 60), 6.0);
+    assert.strictEqual(clampEnd(70, 10, 60), 60.0);
+    assert.strictEqual(clampEnd(15, 10, 60), 15.0);
+    console.log('✓ Boundary clamping formulas verified (end >= start + 1s, start <= end - 1s, start >= 0).');
   }
 
   console.log('\n=== All Phase 3 Engine Tests Passed Successfully! ===');

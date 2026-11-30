@@ -9,7 +9,7 @@ const MAX_LIMIT = 100;
  * In-memory sliding window rate limiter
  */
 export function rateLimiter(req, res, next) {
-  const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown';
+  const ip = req.ip || (req.headers && req.headers['x-forwarded-for']) || req.socket?.remoteAddress || 'unknown';
   const now = Date.now();
 
   let clientRecord = rateLimitDb.get(ip);

@@ -1,5 +1,5 @@
 import { ClipPlayer, extractVideoId } from './player.js';
-import { saveClip, getClips, deleteClip, searchClips } from './storage.js';
+import { saveClip, getClips, deleteClip, searchClips, clearAllClips } from './storage.js';
 
 // Base API URL configuration for split deployment (e.g. Vercel frontend -> Railway backend)
 const API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -289,12 +289,16 @@ function showConfirmDialog(title, message, confirmText = 'Confirm', isDanger = t
       if (cancelBtn) cancelBtn.removeEventListener('click', onCancel);
       if (closeBtn) closeBtn.removeEventListener('click', onCancel);
       if (actionBtn) actionBtn.removeEventListener('click', onConfirm);
+      modal.removeEventListener('click', onBackdrop);
       document.removeEventListener('keydown', onKey);
       resolve(result);
     }
 
-    function onCancel() { cleanup(false); }
-    function onConfirm() { cleanup(true); }
+    function onCancel(e) { if (e && e.stopPropagation) e.stopPropagation(); cleanup(false); }
+    function onConfirm(e) { if (e && e.stopPropagation) e.stopPropagation(); cleanup(true); }
+    function onBackdrop(e) {
+      if (e.target === modal) cleanup(false);
+    }
     function onKey(e) {
       if (e.key === 'Escape') cleanup(false);
     }
@@ -302,8 +306,92 @@ function showConfirmDialog(title, message, confirmText = 'Confirm', isDanger = t
     if (cancelBtn) cancelBtn.addEventListener('click', onCancel, { once: true });
     if (closeBtn) closeBtn.addEventListener('click', onCancel, { once: true });
     if (actionBtn) actionBtn.addEventListener('click', onConfirm, { once: true });
+    modal.addEventListener('click', onBackdrop);
     document.addEventListener('keydown', onKey, { once: true });
   });
+}
+
+// ==========================================
+// Server Connectivity & Health State Monitor
+// ==========================================
+let isServerOnline = true;
+let healthCheckTimer = null;
+
+export async function checkServerHealth() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    const res = await fetch(apiUrl('/api/health'), {
+      signal: controller.signal,
+      credentials: 'include'
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      setServerOnlineState(true);
+      return true;
+    }
+  } catch (err) {
+    // Unreachable / network failure
+  }
+  setServerOnlineState(false);
+  return false;
+}
+
+export function setServerOnlineState(online) {
+  isServerOnline = online;
+  const banner = document.getElementById('server-offline-banner');
+  const statusPill = document.querySelector('.studio-status-pill');
+  const statusDot = statusPill?.querySelector('.status-dot');
+  const statusText = statusPill?.querySelector('.status-text');
+  const railStatusDot = document.querySelector('.status-indicator-dot');
+
+  const serverActionBtns = [
+    document.getElementById('download-clip-btn'),
+    document.getElementById('refresh-logs-btn'),
+    document.getElementById('add-channel-btn'),
+    document.getElementById('trigger-oauth-btn'),
+    document.getElementById('refresh-playlists-btn')
+  ].filter(Boolean);
+
+  if (online) {
+    if (banner) banner.classList.add('hidden');
+    if (statusPill) statusPill.classList.remove('offline');
+    if (statusDot) statusDot.classList.remove('offline');
+    if (statusText) statusText.textContent = 'Studio Engine Active';
+    if (railStatusDot) {
+      railStatusDot.classList.remove('offline');
+      railStatusDot.title = 'Studio Engine Active';
+    }
+
+    serverActionBtns.forEach(btn => {
+      btn.classList.remove('server-disabled');
+      btn.disabled = false;
+      btn.removeAttribute('title');
+    });
+  } else {
+    if (banner) banner.classList.remove('hidden');
+    if (statusPill) statusPill.classList.add('offline');
+    if (statusDot) statusDot.classList.add('offline');
+    if (statusText) statusText.textContent = 'Server Offline';
+    if (railStatusDot) {
+      railStatusDot.classList.add('offline');
+      railStatusDot.title = 'Server is offline, please try again later';
+    }
+
+    serverActionBtns.forEach(btn => {
+      if (!btn.classList.contains('loading')) {
+        btn.classList.add('server-disabled');
+        btn.disabled = true;
+        btn.title = 'Server is offline, please try again later';
+      }
+    });
+  }
+}
+
+function initServerHealthMonitor() {
+  checkServerHealth();
+  if (healthCheckTimer) clearInterval(healthCheckTimer);
+  healthCheckTimer = setInterval(checkServerHealth, 10000);
 }
 
 // Initialize Application
@@ -314,6 +402,9 @@ document.addEventListener('DOMContentLoaded', () => {
   renderLibrary();
   processURLParameters();
   initYouTubeIntegration();
+  initServerHealthMonitor();
+  resumeActiveJobs();
+  initVisibilityWatcher();
 });
 
 // Setup Listeners
@@ -344,9 +435,17 @@ function setupEventListeners() {
     btn.addEventListener('click', handleNudgeTime);
   });
 
+  // Step Size Selector initialization
+  initStepSizeSelector();
+
   // Playback Control Listeners
   previewClipBtn.addEventListener('click', togglePreviewPlayback);
   downloadClipBtn.addEventListener('click', () => {
+    if (!isServerOnline) {
+      showToast('Server is offline, please try again later', 'error', 4000);
+      setServerOnlineState(false);
+      return;
+    }
     if (!activePlayer) return;
     const videoId = activePlayer.currentVideoId;
     const start = parseFloat(startRangeInput.value);
@@ -355,6 +454,24 @@ function setupEventListeners() {
     downloadClip(videoId, start, end, title, downloadClipBtn);
   });
   loopClipToggle.addEventListener('change', handleLoopToggleChange);
+
+  // Retry Server Connectivity Listener
+  const retryServerBtn = document.getElementById('retry-server-btn');
+  if (retryServerBtn) {
+    retryServerBtn.addEventListener('click', async () => {
+      retryServerBtn.disabled = true;
+      const span = retryServerBtn.querySelector('span');
+      if (span) span.textContent = 'Checking...';
+      const ok = await checkServerHealth();
+      if (!ok) {
+        showToast('Server is offline, please try again later', 'error', 3500);
+      } else {
+        showToast('Server is online and ready!', 'success', 2500);
+      }
+      retryServerBtn.disabled = false;
+      if (span) span.textContent = 'Retry';
+    });
+  }
 
   // Save Form Listener
   saveClipForm.addEventListener('submit', handleSaveFormSubmit);
@@ -498,19 +615,38 @@ function setupEventListeners() {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
     if (!activePlayer || clipperCard.classList.contains('disabled')) return;
 
-    const step = e.shiftKey ? 5.0 : 1.0;
-    if (e.key === 'ArrowLeft') {
+    if (e.key === '[' || e.key === 'bracketleft') {
       e.preventDefault();
-      let newVal = parseFloat(startRangeInput.value) - step;
-      if (newVal < 0) newVal = 0;
+      const newVal = parseFloat(startRangeInput.value) - currentNudgeStep;
       updateStartTime(newVal);
-      showToast(`In Boundary: ${newVal.toFixed(1)}s`, 'info', 1200);
+      showToast(`In Boundary: ${parseFloat(startRangeInput.value).toFixed(1)}s`, 'info', 1000);
+    } else if (e.key === ']' || e.key === 'bracketright') {
+      e.preventDefault();
+      const newVal = parseFloat(startRangeInput.value) + currentNudgeStep;
+      updateStartTime(newVal);
+      showToast(`In Boundary: ${parseFloat(startRangeInput.value).toFixed(1)}s`, 'info', 1000);
+    } else if (e.key === '{') {
+      e.preventDefault();
+      const newVal = parseFloat(endRangeInput.value) - currentNudgeStep;
+      updateEndTime(newVal, { preview: true });
+      showToast(`Out Boundary: ${parseFloat(endRangeInput.value).toFixed(1)}s`, 'info', 1000);
+    } else if (e.key === '}') {
+      e.preventDefault();
+      const newVal = parseFloat(endRangeInput.value) + currentNudgeStep;
+      updateEndTime(newVal, { preview: true });
+      showToast(`Out Boundary: ${parseFloat(endRangeInput.value).toFixed(1)}s`, 'info', 1000);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const step = e.shiftKey ? 5.0 : 1.0;
+      let newVal = parseFloat(startRangeInput.value) - step;
+      updateStartTime(newVal);
+      showToast(`In Boundary: ${parseFloat(startRangeInput.value).toFixed(1)}s`, 'info', 1200);
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
+      const step = e.shiftKey ? 5.0 : 1.0;
       let newVal = parseFloat(startRangeInput.value) + step;
-      if (newVal > parseFloat(endRangeInput.value)) newVal = parseFloat(endRangeInput.value);
       updateStartTime(newVal);
-      showToast(`In Boundary: ${newVal.toFixed(1)}s`, 'info', 1200);
+      showToast(`In Boundary: ${parseFloat(startRangeInput.value).toFixed(1)}s`, 'info', 1200);
     } else if (e.key === ' ' && e.target === document.body) {
       e.preventDefault();
       togglePreviewPlayback();
@@ -532,7 +668,7 @@ function processURLParameters() {
         window.opener.postMessage({
           type: 'YOUTUBE_AUTH_SUCCESS',
           data: { channelId, channelName, status: 'connected' }
-        }, '*');
+        }, window.location.origin);
         window.close();
         return;
       } catch (e) { /* ignore */ }
@@ -736,83 +872,217 @@ function initSliderControls(duration) {
   updateTimelineHighlight();
 }
 
-// Slider Input Event Handlers
-function handleStartSliderInput() {
-  let start = parseFloat(startRangeInput.value);
-  let end = parseFloat(endRangeInput.value);
+// Boundary Clamping Helpers
+export function clampStartTime(newStart, end, videoDuration) {
+  let s = parseFloat(newStart);
+  if (isNaN(s) || s < 0) s = 0;
+  if (typeof end === 'number' && !isNaN(end)) {
+    const maxStart = end - 1.0;
+    if (s > maxStart) {
+      s = Math.max(0, maxStart);
+    }
+  }
+  if (videoDuration > 0 && s > videoDuration) {
+    s = videoDuration;
+  }
+  return Number(s.toFixed(1));
+}
 
-  if (start > end) {
-    start = end;
-    startRangeInput.value = start;
+export function clampEndTime(newEnd, start, videoDuration) {
+  let e = parseFloat(newEnd);
+  if (isNaN(e)) e = (videoDuration > 0) ? videoDuration : 1.0;
+  if (typeof start === 'number' && !isNaN(start)) {
+    const minEnd = start + 1.0;
+    if (e < minEnd) {
+      e = minEnd;
+    }
+  }
+  if (videoDuration > 0 && e > videoDuration) {
+    e = videoDuration;
+    if (typeof start === 'number' && e < start) {
+      e = start;
+    }
+  }
+  return Number(e.toFixed(1));
+}
+
+// User-Selectable Step Size State & Management
+const STEP_STORAGE_KEY = 'clapclip_nudge_step';
+export let currentNudgeStep = 5.0;
+
+export function initStepSizeSelector() {
+  const savedStep = localStorage.getItem(STEP_STORAGE_KEY);
+  if (savedStep) {
+    const parsed = parseFloat(savedStep);
+    if (!isNaN(parsed) && parsed >= 0.1 && parsed <= 600) {
+      currentNudgeStep = parsed;
+    }
   }
 
+  updateStepUI();
+  updateNudgeButtonLabels();
+
+  const chips = document.querySelectorAll('.step-chip');
+  chips.forEach(chip => {
+    chip.addEventListener('click', () => {
+      const stepVal = chip.dataset.step;
+      if (stepVal === 'custom') {
+        const customWrapper = document.getElementById('custom-step-wrapper');
+        const customInput = document.getElementById('custom-step-input');
+        if (customWrapper) customWrapper.style.display = 'inline-flex';
+        if (customInput) {
+          customInput.value = currentNudgeStep;
+          customInput.focus();
+        }
+        updateStepUI(true);
+      } else {
+        const val = parseFloat(stepVal);
+        if (!isNaN(val) && val >= 0.1 && val <= 600) {
+          setNudgeStep(val, false);
+        }
+      }
+    });
+  });
+
+  const customInput = document.getElementById('custom-step-input');
+  if (customInput) {
+    customInput.addEventListener('input', () => {
+      const val = parseFloat(customInput.value);
+      if (!isNaN(val) && val >= 0.1 && val <= 600) {
+        setNudgeStep(val, true);
+      }
+    });
+    customInput.addEventListener('change', () => {
+      let val = parseFloat(customInput.value);
+      if (isNaN(val) || val < 0.1) val = 0.1;
+      if (val > 600) val = 600;
+      customInput.value = val;
+      setNudgeStep(val, true);
+    });
+  }
+}
+
+export function setNudgeStep(val, isCustom = false) {
+  currentNudgeStep = Math.round(val * 10) / 10;
+  localStorage.setItem(STEP_STORAGE_KEY, currentNudgeStep.toString());
+  updateStepUI(isCustom);
+  updateNudgeButtonLabels();
+}
+
+function updateStepUI(isCustom = false) {
+  const chips = document.querySelectorAll('.step-chip');
+  const customWrapper = document.getElementById('custom-step-wrapper');
+  const customInput = document.getElementById('custom-step-input');
+
+  let matchedStandard = false;
+  chips.forEach(chip => {
+    const chipVal = parseFloat(chip.dataset.step);
+    if (!isNaN(chipVal) && Math.abs(chipVal - currentNudgeStep) < 0.001 && !isCustom) {
+      chip.classList.add('active');
+      chip.setAttribute('aria-checked', 'true');
+      matchedStandard = true;
+    } else {
+      chip.classList.remove('active');
+      chip.setAttribute('aria-checked', 'false');
+    }
+  });
+
+  const customChip = document.querySelector('.step-chip[data-step="custom"]');
+  if (!matchedStandard || isCustom) {
+    if (customChip) {
+      customChip.classList.add('active');
+      customChip.setAttribute('aria-checked', 'true');
+    }
+    if (customWrapper) customWrapper.style.display = 'inline-flex';
+    if (customInput && document.activeElement !== customInput) {
+      customInput.value = currentNudgeStep;
+    }
+  } else {
+    if (customChip) {
+      customChip.classList.remove('active');
+      customChip.setAttribute('aria-checked', 'false');
+    }
+    if (customWrapper) customWrapper.style.display = 'none';
+  }
+}
+
+function updateNudgeButtonLabels() {
+  const stepStr = (currentNudgeStep % 1 === 0) ? currentNudgeStep.toString() : currentNudgeStep.toFixed(1);
+  const nudgeButtons = document.querySelectorAll('.btn-nudge');
+  nudgeButtons.forEach(btn => {
+    const dir = parseFloat(btn.dataset.direction) || (parseFloat(btn.dataset.amount) < 0 ? -1 : 1);
+    const target = btn.dataset.target; // 'start' or 'end'
+    const sign = dir < 0 ? '−' : '+';
+    btn.dataset.direction = dir.toString();
+    btn.dataset.amount = (dir * currentNudgeStep).toString();
+    btn.textContent = `${sign}${stepStr}s`;
+    btn.setAttribute('aria-label', `Nudge ${target} ${dir < 0 ? 'back' : 'forward'} ${stepStr} seconds`);
+  });
+}
+
+// Slider Input Event Handlers
+function handleStartSliderInput() {
+  const start = parseFloat(startRangeInput.value);
   updateStartTime(start);
 }
 
 function handleEndSliderInput() {
-  let start = parseFloat(startRangeInput.value);
-  let end = parseFloat(endRangeInput.value);
-
-  if (end < start) {
-    end = start;
-    endRangeInput.value = end;
-  }
-
-  updateEndTime(end);
+  const end = parseFloat(endRangeInput.value);
+  updateEndTime(end, { preview: false });
 }
 
 // Numerical Inputs Change Handlers
 function handleStartTimeNumberChange() {
-  let start = parseFloat(startTimeSeconds.value);
-  let end = parseFloat(endTimeSeconds.value);
-
-  if (isNaN(start) || start < 0) start = 0;
-  if (start > currentVideoDuration) start = currentVideoDuration;
-  if (start > end) start = end;
-
-  startTimeSeconds.value = start.toFixed(1);
-  startRangeInput.value = start;
+  const start = parseFloat(startTimeSeconds.value);
   updateStartTime(start);
 }
 
 function handleEndTimeNumberChange() {
-  let start = parseFloat(startTimeSeconds.value);
-  let end = parseFloat(endTimeSeconds.value);
-
-  if (isNaN(end)) end = currentVideoDuration;
-  if (end > currentVideoDuration) end = currentVideoDuration;
-  if (end < start) end = start;
-
-  endTimeSeconds.value = end.toFixed(1);
-  endRangeInput.value = end;
-  updateEndTime(end);
+  const end = parseFloat(endTimeSeconds.value);
+  updateEndTime(end, { preview: true });
 }
 
 // Update Functions to Sync State & Player
-function updateStartTime(start) {
-  startTimeSeconds.value = start.toFixed(1);
-  startRangeInput.value = start;
-  updateTimeLabel(startTimeLabel, start);
+function updateStartTime(start, options = {}) {
+  const currentEnd = parseFloat(endRangeInput.value);
+  const clampedStart = clampStartTime(start, currentEnd, currentVideoDuration);
+
+  startTimeSeconds.value = clampedStart.toFixed(1);
+  startRangeInput.value = clampedStart;
+  updateTimeLabel(startTimeLabel, clampedStart);
   
   if (activePlayer) {
-    activePlayer.setClipRange(start, parseFloat(endRangeInput.value));
+    activePlayer.setClipRange(clampedStart, parseFloat(endRangeInput.value), { preventSeekToStart: options.preventSeek });
+    if (options.preview) {
+      activePlayer.seekTo(clampedStart);
+      activePlayer.play();
+    }
   }
   
   updateTimelineHighlight();
   updateClipDurationDisplay();
+  return clampedStart;
 }
 
-function updateEndTime(end) {
-  endTimeSeconds.value = end.toFixed(1);
-  endRangeInput.value = end;
-  updateTimeLabel(endTimeLabel, end);
+function updateEndTime(end, options = {}) {
+  const currentStart = parseFloat(startRangeInput.value);
+  const clampedEnd = clampEndTime(end, currentStart, currentVideoDuration);
+
+  endTimeSeconds.value = clampedEnd.toFixed(1);
+  endRangeInput.value = clampedEnd;
+  updateTimeLabel(endTimeLabel, clampedEnd);
   
   if (activePlayer) {
-    activePlayer.setClipRange(parseFloat(startRangeInput.value), end);
+    activePlayer.setClipRange(currentStart, clampedEnd, { preventSeekToStart: true });
+    if (options.preview) {
+      // Seek to Math.max(start, newEnd - 2) and play, stopping at newEnd
+      activePlayer.previewEndTime(clampedEnd, currentStart);
+    }
   }
   
   updateTimelineHighlight();
   updateClipDurationDisplay();
+  return clampedEnd;
 }
 
 // Update Visual Range Highlight on Track
@@ -874,37 +1144,33 @@ function updateClipDurationDisplay() {
 function captureStartTime() {
   if (!activePlayer) return;
   const curTime = activePlayer.getCurrentTime();
-  const end = parseFloat(endRangeInput.value);
-  
-  const targetStart = curTime > end ? end : curTime;
-  updateStartTime(targetStart);
+  updateStartTime(curTime);
+  showToast(`Sync IN set to ${formatTime(curTime)}`, 'info', 1200);
 }
 
 function captureEndTime() {
   if (!activePlayer) return;
   const curTime = activePlayer.getCurrentTime();
-  const start = parseFloat(startRangeInput.value);
-  
-  const targetEnd = curTime < start ? start : curTime;
-  updateEndTime(targetEnd);
+  // Seek to Math.max(start, newEnd - 2) and play, stopping at newEnd
+  updateEndTime(curTime, { preview: true });
+  showToast(`Sync OUT set to ${formatTime(curTime)}`, 'info', 1200);
 }
 
 // Handle nudge button presses
 function handleNudgeTime(event) {
   const button = event.currentTarget;
   const target = button.dataset.target; // 'start' or 'end'
-  const amount = parseFloat(button.dataset.amount);
+  const dir = parseFloat(button.dataset.direction) || (parseFloat(button.dataset.amount) < 0 ? -1 : 1);
+  const delta = dir * currentNudgeStep;
 
   if (target === 'start') {
-    let newVal = parseFloat(startRangeInput.value) + amount;
-    if (newVal < 0) newVal = 0;
-    if (newVal > parseFloat(endRangeInput.value)) newVal = parseFloat(endRangeInput.value);
+    const curVal = parseFloat(startRangeInput.value);
+    const newVal = curVal + delta;
     updateStartTime(newVal);
   } else {
-    let newVal = parseFloat(endRangeInput.value) + amount;
-    if (newVal > currentVideoDuration) newVal = currentVideoDuration;
-    if (newVal < parseFloat(startRangeInput.value)) newVal = parseFloat(startRangeInput.value);
-    updateEndTime(newVal);
+    const curVal = parseFloat(endRangeInput.value);
+    const newVal = curVal + delta;
+    updateEndTime(newVal, { preview: true });
   }
 }
 
@@ -995,6 +1261,11 @@ async function handleSaveFormSubmit(event) {
       localStorage.setItem('clapclip_copyright_ack', 'true');
     }
 
+    if (!isServerOnline) {
+      showToast('Server is offline. Clip saved locally, but YouTube upload cannot proceed.', 'error', 4500);
+      return;
+    }
+
     await uploadToYouTubeChannel(clipData, channelId, playlistId);
   } else if (channelId === 'none') {
     // Automatically trigger local clip download when saving to library
@@ -1006,11 +1277,13 @@ async function handleSaveFormSubmit(event) {
 function renderLibrary(query = '') {
   const clips = query ? searchClips(query) : getClips();
 
-  // Show/Hide global clear button
+  // Show/Hide global clear button & state
   const allClips = getClips();
   if (allClips.length > 0) {
     clearAllLibraryBtn.classList.remove('hidden');
+    clearAllLibraryBtn.disabled = false;
   } else {
+    clearAllLibraryBtn.disabled = true;
     clearAllLibraryBtn.classList.add('hidden');
   }
 
@@ -1181,12 +1454,34 @@ async function handleDeleteClip(id) {
 
 // Clear all clips
 async function handleClearAllLibrary() {
-  const confirmed = await showConfirmDialog('Clear Entire Library', 'Are you sure you want to delete ALL clips from your library? This cannot be undone.', 'Clear All', true);
+  const allClips = getClips();
+  if (allClips.length === 0) return;
+
+  const confirmed = await showConfirmDialog(
+    'Clear Entire Library',
+    'Are you sure you want to delete ALL clips from your library? This cannot be undone.',
+    'Clear All',
+    true
+  );
   if (confirmed) {
     clearAllClips();
+    try {
+      await fetch(apiUrl('/api/clips'), { method: 'DELETE', credentials: 'include' });
+    } catch (e) {
+      console.warn('Failed to clear server clip files:', e);
+    }
+    // Clean demo url params if any so refresh doesn't restore demo clips
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('demo')) {
+        url.searchParams.delete('demo');
+        window.history.replaceState({}, document.title, url.pathname + (url.search ? url.search : ''));
+      }
+    } catch (e) {}
+
     editingClipId = null;
     renderLibrary();
-    showToast('All clips cleared from library', 'info', 2500);
+    showToast('Media bin cleared', 'info', 2500);
   }
 }
 
@@ -1639,19 +1934,144 @@ function handleOAuthMessage(event) {
   }
 }
 
-// Upload Clip to YouTube Channel & Playlist
+// ==============================================================================
+// ASYNCHRONOUS JOB CONTROLLERS, WAKE LOCK, RESILIENCE & PROGRESS ENGINE
+// ==============================================================================
+
+// Active Job States
+let activeClipJobId = null;
+let clipPollInterval = null;
+let clipPollTick = null;
+
+let activeUploadJobId = null;
+let uploadPollInterval = null;
+let uploadPollTick = null;
+let lastUploadClipData = null;
+let lastUploadChannelId = null;
+let lastUploadPlaylistId = null;
+
+// Screen Wake Lock Handler
+let wakeLockSentinel = null;
+async function acquireWakeLock() {
+  try {
+    if ('wakeLock' in navigator && !wakeLockSentinel) {
+      wakeLockSentinel = await navigator.wakeLock.request('screen');
+      wakeLockSentinel.addEventListener('release', () => {
+        wakeLockSentinel = null;
+      });
+    }
+  } catch (err) {
+    // Wake Lock may not be supported or tab may be backgrounded
+  }
+}
+
+function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    try {
+      wakeLockSentinel.release().catch(() => {});
+    } catch (e) {}
+    wakeLockSentinel = null;
+  }
+}
+
+// Window BeforeUnload Warning strictly during active upload
+function beforeUnloadHandler(e) {
+  e.preventDefault();
+  e.returnValue = 'YouTube upload in progress. Leaving now will cancel the upload.';
+  return e.returnValue;
+}
+
+function setUploadWarning(active) {
+  if (active) {
+    window.addEventListener('beforeunload', beforeUnloadHandler);
+  } else {
+    window.removeEventListener('beforeunload', beforeUnloadHandler);
+  }
+}
+
+// Disable Cut & Export and Upload buttons during active jobs
+function setButtonsActiveJobState(isActive) {
+  if (downloadClipBtn) {
+    downloadClipBtn.disabled = isActive;
+  }
+  if (saveClipBtn) {
+    saveClipBtn.disabled = isActive;
+  }
+}
+
+// Cancel active clipping job
+async function cancelActiveClipJob() {
+  if (clipPollInterval) {
+    clearInterval(clipPollInterval);
+    clipPollInterval = null;
+    clipPollTick = null;
+  }
+  if (activeClipJobId) {
+    try {
+      await fetch(apiUrl(`/api/clips/${activeClipJobId}`), { method: 'DELETE', credentials: 'include' });
+    } catch (e) { /* ignore */ }
+    activeClipJobId = null;
+  }
+  localStorage.removeItem('clapclip_active_clip_job');
+  releaseWakeLock();
+  setButtonsActiveJobState(false);
+  const progressPanel = document.getElementById('clip-progress-panel');
+  if (progressPanel) progressPanel.classList.add('hidden');
+}
+
+// Upload Clip to YouTube Channel & Playlist (Asynchronous Job Protocol)
 async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
+  if (!isServerOnline) {
+    showToast('Server is offline, please try again later', 'error', 4000);
+    return;
+  }
+
+  lastUploadClipData = clipData;
+  lastUploadChannelId = channelId;
+  lastUploadPlaylistId = playlistId;
+
   const originalContent = saveClipBtn.innerHTML;
   saveClipBtn.classList.add('loading');
-  saveClipBtn.disabled = true;
+  setButtonsActiveJobState(true);
 
   const labelSpan = saveClipBtn.querySelector('span');
   if (labelSpan) labelSpan.textContent = 'Uploading to YouTube...';
 
+  const progressPanel = document.getElementById('clip-progress-panel');
+  const stageText = document.getElementById('clip-progress-stage-text');
+  const percentEl = document.getElementById('clip-progress-percent');
+  const barFill = document.getElementById('clip-progress-bar-fill');
+  const cancelBtn = document.getElementById('clip-cancel-btn');
+  const readyActions = document.getElementById('clip-ready-actions');
+  const shareBtn = document.getElementById('clip-share-btn');
+  const downloadAgainBtn = document.getElementById('clip-download-again-btn');
+  const youtubeLink = document.getElementById('clip-youtube-link');
+  const playlistLink = document.getElementById('clip-playlist-link');
+  const retryBtn = document.getElementById('clip-retry-btn');
+  const spinner = document.getElementById('clip-progress-spinner');
+
+  if (progressPanel) {
+    progressPanel.classList.remove('hidden');
+    if (stageText) stageText.textContent = 'Preparing video...';
+    if (percentEl) percentEl.textContent = '2%';
+    if (barFill) barFill.style.width = '2%';
+    if (cancelBtn) cancelBtn.classList.add('hidden');
+    if (readyActions) readyActions.classList.add('hidden');
+    if (shareBtn) shareBtn.classList.add('hidden');
+    if (downloadAgainBtn) downloadAgainBtn.classList.add('hidden');
+    if (youtubeLink) youtubeLink.classList.add('hidden');
+    if (playlistLink) playlistLink.classList.add('hidden');
+    if (retryBtn) retryBtn.classList.add('hidden');
+    if (spinner) spinner.classList.remove('hidden');
+  }
+
+  acquireWakeLock();
+  setUploadWarning(true);
+
   try {
     const payload = {
       jobId: activeClipJobId || undefined,
-      v: activePlayer.currentVideoId,
+      v: activePlayer ? activePlayer.currentVideoId : (clipData.videoId || undefined),
       start: clipData.startTime,
       end: clipData.endTime,
       title: clipData.title,
@@ -1661,7 +2081,7 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
       privacyStatus: 'private' // Safety default
     };
 
-    const res = await fetch(apiUrl('/api/upload-youtube'), {
+    const res = await fetch(apiUrl('/api/uploads'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -1670,24 +2090,37 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
-      const uploadErr = new Error(errData.message || errData.error || 'Server failed to upload video.');
+      const uploadErr = new Error(errData.message || errData.error || 'Server failed to start upload.');
       uploadErr.code = errData.error;
       uploadErr.details = errData.details || null;
       throw uploadErr;
     }
 
     const data = await res.json();
-    let successMsg = `Successfully uploaded to YouTube!<br><a href="${data.youtubeUrl}" target="_blank" style="color:var(--color-orange);text-decoration:underline;font-weight:600;">View on YouTube</a>`;
-    if (data.playlistUrl) {
-      successMsg += ` &bull; <a href="${data.playlistUrl}" target="_blank" style="color:var(--color-blue);text-decoration:underline;font-weight:600;">Open playlist</a>`;
-    }
-    showToast(successMsg, 'success', 10000);
+    const uploadId = data.uploadId;
+    activeUploadJobId = uploadId;
+    localStorage.setItem('clapclip_active_upload_job', JSON.stringify({ uploadId, clipData, channelId, playlistId }));
 
-    // Refresh dashboard history logs
-    loadUploadLogs();
+    await pollUploadStatus(uploadId, clipData, channelId, playlistId);
 
   } catch (err) {
-    console.error('YouTube upload failed:', err);
+    console.error('YouTube upload initiation error:', err);
+    setUploadWarning(false);
+    releaseWakeLock();
+    setButtonsActiveJobState(false);
+    localStorage.removeItem('clapclip_active_upload_job');
+
+    if (spinner) spinner.classList.add('hidden');
+    if (stageText) stageText.textContent = err.message || 'Upload failed.';
+    if (readyActions) readyActions.classList.remove('hidden');
+    if (retryBtn) {
+      retryBtn.classList.remove('hidden');
+      retryBtn.onclick = () => {
+        retryBtn.classList.add('hidden');
+        uploadToYouTubeChannel(clipData, channelId, playlistId);
+      };
+    }
+
     if (err.code === 'CHANNEL_RECONNECT_REQUIRED' || (err.message && err.message.toLowerCase().includes('reconnect'))) {
       showToast(
         `YouTube token expired: ${err.message}<br><button type="button" class="btn btn-xs btn-primary" style="margin-top:6px;" onclick="document.getElementById('auth-modal').classList.remove('hidden')">Reconnect Channel</button>`,
@@ -1700,9 +2133,7 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
     }
   } finally {
     saveClipBtn.classList.remove('loading');
-    saveClipBtn.disabled = false;
     saveClipBtn.innerHTML = originalContent;
-
     uploadChannelSelect.value = 'none';
     playlistGroup.classList.add('hidden');
     const ackGroup = document.getElementById('copyright-ack-group');
@@ -1711,32 +2142,396 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
   }
 }
 
-// Active Job State for Progressive Delivery
-let activeClipJobId = null;
-let clipPollInterval = null;
+// Poll Asynchronous YouTube Upload Status
+function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
+  return new Promise((resolve, reject) => {
+    let consecutiveFailures = 0;
+    const MAX_CONSECUTIVE_FAILURES = 5;
 
-async function cancelActiveClipJob() {
-  if (clipPollInterval) {
-    clearInterval(clipPollInterval);
-    clipPollInterval = null;
-  }
-  if (activeClipJobId) {
-    try {
-      await fetch(apiUrl(`/api/clips/${activeClipJobId}`), { method: 'DELETE', credentials: 'include' });
-    } catch (e) { /* ignore */ }
-    activeClipJobId = null;
-  }
-  const progressPanel = document.getElementById('clip-progress-panel');
-  if (progressPanel) progressPanel.classList.add('hidden');
+    const progressPanel = document.getElementById('clip-progress-panel');
+    const stageText = document.getElementById('clip-progress-stage-text');
+    const percentEl = document.getElementById('clip-progress-percent');
+    const barFill = document.getElementById('clip-progress-bar-fill');
+    const readyActions = document.getElementById('clip-ready-actions');
+    const youtubeLink = document.getElementById('clip-youtube-link');
+    const playlistLink = document.getElementById('clip-playlist-link');
+    const retryBtn = document.getElementById('clip-retry-btn');
+    const spinner = document.getElementById('clip-progress-spinner');
+
+    uploadPollTick = async () => {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        let statusRes;
+
+        try {
+          statusRes = await fetch(apiUrl(`/api/uploads/${uploadId}/status`), {
+            signal: controller.signal,
+            credentials: 'include'
+          });
+        } catch (netErr) {
+          consecutiveFailures++;
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            clearInterval(uploadPollInterval);
+            uploadPollInterval = null;
+            uploadPollTick = null;
+            return reject(new Error('Connection lost: 5 consecutive upload status requests failed.'));
+          }
+          return;
+        } finally {
+          clearTimeout(timeout);
+        }
+
+        if (!statusRes.ok) {
+          consecutiveFailures++;
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            clearInterval(uploadPollInterval);
+            uploadPollInterval = null;
+            uploadPollTick = null;
+            const errData = await statusRes.json().catch(() => ({}));
+            const err = new Error(errData.message || 'Upload status check failed.');
+            err.details = errData.details;
+            return reject(err);
+          }
+          return;
+        }
+
+        consecutiveFailures = 0;
+        const job = await statusRes.json();
+
+        // Update UI
+        if (stageText) stageText.textContent = job.stage || 'Uploading to YouTube...';
+        if (percentEl) percentEl.textContent = `${Math.round(job.progress || 0)}%`;
+        if (barFill) barFill.style.width = `${Math.max(2, Math.min(100, job.progress || 2))}%`;
+
+        if (job.status === 'completed') {
+          clearInterval(uploadPollInterval);
+          uploadPollInterval = null;
+          uploadPollTick = null;
+          activeUploadJobId = null;
+
+          setUploadWarning(false);
+          releaseWakeLock();
+          setButtonsActiveJobState(false);
+          localStorage.removeItem('clapclip_active_upload_job');
+
+          if (percentEl) percentEl.textContent = '100%';
+          if (barFill) barFill.style.width = '100%';
+          if (stageText) stageText.textContent = 'Upload complete!';
+          if (spinner) spinner.classList.add('hidden');
+          if (readyActions) readyActions.classList.remove('hidden');
+
+          if (youtubeLink && job.videoUrl) {
+            youtubeLink.href = job.videoUrl;
+            youtubeLink.classList.remove('hidden');
+          }
+          if (playlistLink && job.playlistUrl) {
+            playlistLink.href = job.playlistUrl;
+            playlistLink.classList.remove('hidden');
+          }
+
+          loadUploadLogs();
+
+          let successMsg = `Successfully uploaded to YouTube!<br><a href="${job.videoUrl}" target="_blank" style="color:var(--color-orange);text-decoration:underline;font-weight:600;">View on YouTube</a>`;
+          if (job.playlistUrl) {
+            successMsg += ` &bull; <a href="${job.playlistUrl}" target="_blank" style="color:var(--color-blue);text-decoration:underline;font-weight:600;">Open playlist</a>`;
+          }
+          showToast(successMsg, 'success', 10000);
+          resolve();
+
+        } else if (job.status === 'failed') {
+          clearInterval(uploadPollInterval);
+          uploadPollInterval = null;
+          uploadPollTick = null;
+          activeUploadJobId = null;
+
+          setUploadWarning(false);
+          releaseWakeLock();
+          setButtonsActiveJobState(false);
+          localStorage.removeItem('clapclip_active_upload_job');
+
+          if (spinner) spinner.classList.add('hidden');
+          if (stageText) stageText.textContent = job.error || 'YouTube upload failed.';
+          if (readyActions) readyActions.classList.remove('hidden');
+          if (retryBtn) {
+            retryBtn.classList.remove('hidden');
+            retryBtn.onclick = () => {
+              retryBtn.classList.add('hidden');
+              uploadToYouTubeChannel(clipData, channelId, playlistId);
+            };
+          }
+
+          const err = new Error(job.error || 'YouTube upload failed.');
+          err.details = job.details;
+          reject(err);
+        }
+      } catch (err) {
+        consecutiveFailures++;
+        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          clearInterval(uploadPollInterval);
+          uploadPollInterval = null;
+          uploadPollTick = null;
+          reject(err);
+        }
+      }
+    };
+
+    uploadPollInterval = setInterval(uploadPollTick, 1000);
+    uploadPollTick();
+  });
 }
 
-// Handle triggering local clip download from Vite backend (Asynchronous Job Model with Fallback)
+// Poll Asynchronous Clipping Job Status
+function pollClipStatus(jobId, start, end, title, button = null) {
+  return new Promise((resolve, reject) => {
+    let consecutiveFailures = 0;
+    let lastProgressTime = Date.now();
+    let lastKnownStatus = '';
+    let lastKnownProgress = -1;
+    let lastServerProgressAt = 0;
+    const INACTIVITY_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes without status/progress change
+    const MAX_CONSECUTIVE_FAILURES = 5;
+
+    const progressPanel = document.getElementById('clip-progress-panel');
+    const stageText = document.getElementById('clip-progress-stage-text');
+    const percentEl = document.getElementById('clip-progress-percent');
+    const barFill = document.getElementById('clip-progress-bar-fill');
+    const cancelBtn = document.getElementById('clip-cancel-btn');
+    const readyActions = document.getElementById('clip-ready-actions');
+    const shareBtn = document.getElementById('clip-share-btn');
+    const downloadAgainBtn = document.getElementById('clip-download-again-btn');
+    const spinner = document.getElementById('clip-progress-spinner');
+
+    clipPollTick = async () => {
+      try {
+        const controller = new AbortController();
+        const fetchTimeout = setTimeout(() => controller.abort(), 10000);
+        let statusRes;
+
+        try {
+          statusRes = await fetch(apiUrl(`/api/clips/${jobId}/status`), { signal: controller.signal, credentials: 'include' });
+        } catch (netErr) {
+          consecutiveFailures++;
+          console.warn(`[ClipPoll] Status network failure (${netErr.message}). Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            clipPollTick = null;
+            releaseWakeLock();
+            setButtonsActiveJobState(false);
+            localStorage.removeItem('clapclip_active_clip_job');
+            return reject(new Error('Connection lost: 5 consecutive status requests failed or timed out.'));
+          }
+          return;
+        } finally {
+          clearTimeout(fetchTimeout);
+        }
+
+        if (!statusRes.ok) {
+          consecutiveFailures++;
+          console.warn(`[ClipPoll] Status HTTP ${statusRes.status}. Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            clipPollTick = null;
+            releaseWakeLock();
+            setButtonsActiveJobState(false);
+            localStorage.removeItem('clapclip_active_clip_job');
+            const errData = await statusRes.json().catch(() => ({}));
+            const err = new Error(errData.message || 'Job status check failed: 5 consecutive requests failed.');
+            err.details = errData.details;
+            return reject(err);
+          }
+          return;
+        }
+
+        // Successful status response - reset consecutive network/HTTP failures
+        consecutiveFailures = 0;
+
+        const job = await statusRes.json();
+        const serverProgressAt = Number(job.lastProgressAt) || 0;
+
+        // Check if status, progress, or server lastProgressAt updated
+        const hasProgressed =
+          job.status !== lastKnownStatus ||
+          job.progress !== lastKnownProgress ||
+          (serverProgressAt > 0 && serverProgressAt > lastServerProgressAt);
+
+        if (hasProgressed) {
+          lastProgressTime = Date.now();
+          lastKnownStatus = job.status;
+          lastKnownProgress = job.progress;
+          if (serverProgressAt > lastServerProgressAt) {
+            lastServerProgressAt = serverProgressAt;
+          }
+        } else {
+          // Check for inactivity timeout (3 minutes without progress or status change)
+          if (Date.now() - lastProgressTime > INACTIVITY_TIMEOUT_MS) {
+            clearInterval(clipPollInterval);
+            clipPollInterval = null;
+            clipPollTick = null;
+            releaseWakeLock();
+            setButtonsActiveJobState(false);
+            localStorage.removeItem('clapclip_active_clip_job');
+            return reject(new Error('Job processing timed out: no status or progress updates for 3 minutes.'));
+          }
+        }
+
+        // Update stage text, percentage number, and progress bar
+        if (stageText) stageText.textContent = job.stage || 'Processing clip...';
+        if (percentEl) percentEl.textContent = `${Math.round(job.progress || 0)}%`;
+        if (barFill) barFill.style.width = `${Math.max(5, Math.min(100, job.progress || 10))}%`;
+
+        if (job.status === 'ready') {
+          clearInterval(clipPollInterval);
+          clipPollInterval = null;
+          clipPollTick = null;
+          releaseWakeLock();
+          setButtonsActiveJobState(false);
+          localStorage.removeItem('clapclip_active_clip_job');
+
+          if (percentEl) percentEl.textContent = '100%';
+          if (barFill) barFill.style.width = '100%';
+          if (stageText) stageText.textContent = 'Clip ready!';
+          if (spinner) spinner.classList.add('hidden');
+          if (cancelBtn) cancelBtn.classList.add('hidden');
+          if (readyActions) readyActions.classList.remove('hidden');
+
+          // Direct signed download URL
+          let directDownloadUrl = apiUrl(`/api/clips/${jobId}/file`);
+          try {
+            const linkRes = await fetch(apiUrl(`/api/clips/${jobId}/file-link`), { credentials: 'include' });
+            if (linkRes.ok) {
+              const linkData = await linkRes.json();
+              if (linkData.downloadUrl) {
+                directDownloadUrl = linkData.downloadUrl;
+              }
+            }
+          } catch (linkErr) {
+            console.warn('Could not fetch signed file link, using fallback route:', linkErr);
+          }
+
+          const s = Math.floor(Number(start) || 0);
+          const e = Math.ceil(Number(end) || 0);
+          const downloadFilename = `${(title || 'clip').replace(/[^a-zA-Z0-9_\-\. ]/g, '_').replace(/\s+/g, '_')}_${s}-${e}.mp4`;
+
+          // Function to trigger attachment download
+          const triggerFileDownload = () => {
+            const a = document.createElement('a');
+            a.href = directDownloadUrl;
+            a.download = downloadFilename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+          };
+
+          // Wire up "Download again" button
+          if (downloadAgainBtn) {
+            downloadAgainBtn.classList.remove('hidden');
+            downloadAgainBtn.onclick = () => triggerFileDownload();
+          }
+
+          // Check if Web Share API with File support is available (e.g. iPhone / Safari)
+          let canShareFile = false;
+          try {
+            if (navigator.canShare && typeof File !== 'undefined') {
+              const probeFile = new File([''], 'test.mp4', { type: 'video/mp4' });
+              canShareFile = Boolean(navigator.canShare({ files: [probeFile] }));
+            }
+          } catch (e) {
+            canShareFile = false;
+          }
+
+          if (canShareFile && shareBtn) {
+            shareBtn.classList.remove('hidden');
+            shareBtn.onclick = async () => {
+              try {
+                shareBtn.disabled = true;
+                const btnSpan = shareBtn.querySelector('span');
+                if (btnSpan) btnSpan.textContent = 'Saving...';
+                const fileRes = await fetch(directDownloadUrl);
+                const blob = await fileRes.blob();
+                const fileObj = new File([blob], downloadFilename, { type: 'video/mp4' });
+                await navigator.share({
+                  files: [fileObj],
+                  title: title || 'Clip'
+                });
+                showToast('Saved clip successfully!', 'success');
+              } catch (shareErr) {
+                if (shareErr.name !== 'AbortError') {
+                  console.warn('Web Share failed, downloading file instead:', shareErr);
+                  triggerFileDownload();
+                }
+              } finally {
+                shareBtn.disabled = false;
+                const btnSpan = shareBtn.querySelector('span');
+                if (btnSpan) btnSpan.textContent = 'Save to Photos';
+              }
+            };
+          } else {
+            // Desktop & Android: Trigger automatic download immediately
+            triggerFileDownload();
+          }
+
+          showToast('Clip ready and downloading!', 'success');
+          resolve();
+
+        } else if (job.status === 'failed') {
+          clearInterval(clipPollInterval);
+          clipPollInterval = null;
+          clipPollTick = null;
+          releaseWakeLock();
+          setButtonsActiveJobState(false);
+          localStorage.removeItem('clapclip_active_clip_job');
+          if (progressPanel) progressPanel.classList.add('hidden');
+          const err = new Error(job.error || 'Video clipping failed.');
+          err.details = job.details;
+          reject(err);
+
+        } else if (job.status === 'cancelled') {
+          clearInterval(clipPollInterval);
+          clipPollInterval = null;
+          clipPollTick = null;
+          releaseWakeLock();
+          setButtonsActiveJobState(false);
+          localStorage.removeItem('clapclip_active_clip_job');
+          if (progressPanel) progressPanel.classList.add('hidden');
+          resolve();
+        }
+      } catch (pollErr) {
+        consecutiveFailures++;
+        console.warn(`[ClipPoll] Unexpected polling exception (${pollErr.message}). Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
+        if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          clearInterval(clipPollInterval);
+          clipPollInterval = null;
+          clipPollTick = null;
+          releaseWakeLock();
+          setButtonsActiveJobState(false);
+          localStorage.removeItem('clapclip_active_clip_job');
+          reject(pollErr);
+        }
+      }
+    };
+
+    // Poll every 1s while active
+    clipPollInterval = setInterval(clipPollTick, 1000);
+    clipPollTick();
+  });
+}
+
+// Handle triggering local clip download from Vite backend
 async function downloadClip(videoId, start, end, title, button) {
   if (!videoId) return;
 
+  if (!isServerOnline) {
+    showToast('Server is offline, please try again later', 'error', 4000);
+    setServerOnlineState(false);
+    return;
+  }
+
   const originalContent = button.innerHTML;
   button.classList.add('loading');
-  button.disabled = true;
+  setButtonsActiveJobState(true);
 
   const textSpan = button.querySelector('span');
   if (textSpan) {
@@ -1745,35 +2540,45 @@ async function downloadClip(videoId, start, end, title, button) {
 
   const progressPanel = document.getElementById('clip-progress-panel');
   const stageText = document.getElementById('clip-progress-stage-text');
+  const percentEl = document.getElementById('clip-progress-percent');
   const barFill = document.getElementById('clip-progress-bar-fill');
   const cancelBtn = document.getElementById('clip-cancel-btn');
   const readyActions = document.getElementById('clip-ready-actions');
   const shareBtn = document.getElementById('clip-share-btn');
   const downloadAgainBtn = document.getElementById('clip-download-again-btn');
+  const youtubeLink = document.getElementById('clip-youtube-link');
+  const playlistLink = document.getElementById('clip-playlist-link');
+  const retryBtn = document.getElementById('clip-retry-btn');
   const spinner = document.getElementById('clip-progress-spinner');
 
   if (progressPanel) {
     progressPanel.classList.remove('hidden');
     if (stageText) stageText.textContent = 'Initializing clipping job...';
-    if (barFill) barFill.style.width = '5%';
+    if (percentEl) percentEl.textContent = '2%';
+    if (barFill) barFill.style.width = '2%';
     if (cancelBtn) cancelBtn.classList.remove('hidden');
     if (readyActions) readyActions.classList.add('hidden');
+    if (shareBtn) shareBtn.classList.add('hidden');
+    if (downloadAgainBtn) downloadAgainBtn.classList.add('hidden');
+    if (youtubeLink) youtubeLink.classList.add('hidden');
+    if (playlistLink) playlistLink.classList.add('hidden');
+    if (retryBtn) retryBtn.classList.add('hidden');
     if (spinner) spinner.classList.remove('hidden');
   }
 
-  // Set up cancel button listener
+  acquireWakeLock();
+
   if (cancelBtn) {
     cancelBtn.onclick = async () => {
       await cancelActiveClipJob();
       button.classList.remove('loading');
-      button.disabled = false;
+      setButtonsActiveJobState(false);
       button.innerHTML = originalContent;
       showToast('Clipping job cancelled.', 'info');
     };
   }
 
   try {
-    // 1. Create Job via POST /api/clips
     let jobId = null;
     try {
       const createRes = await fetch(apiUrl('/api/clips'), {
@@ -1792,9 +2597,9 @@ async function downloadClip(videoId, start, end, title, button) {
         const createData = await createRes.json();
         jobId = createData.jobId;
         activeClipJobId = jobId;
+        localStorage.setItem('clapclip_active_clip_job', JSON.stringify({ jobId, videoId, start, end, title }));
       } else {
         const errData = await createRes.json().catch(() => ({}));
-        // If client validation error (400), don't fallback to old endpoint, throw directly
         if (createRes.status === 400) {
           const err = new Error(errData.message || errData.error || 'Invalid clip parameters.');
           err.details = errData.details || null;
@@ -1831,203 +2636,81 @@ async function downloadClip(videoId, start, end, title, button) {
       window.URL.revokeObjectURL(downloadUrl);
 
       if (progressPanel) progressPanel.classList.add('hidden');
+      releaseWakeLock();
+      setButtonsActiveJobState(false);
       return;
     }
 
-    // 2. Poll /api/clips/:jobId/status every 1.5s
-    await new Promise((resolve, reject) => {
-      let consecutiveFailures = 0;
-      let lastProgressTime = Date.now();
-      let lastKnownStatus = '';
-      let lastKnownProgress = -1;
-      let lastServerProgressAt = 0;
-      const INACTIVITY_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes without status/progress change
-      const MAX_CONSECUTIVE_FAILURES = 5;
-
-      clipPollInterval = setInterval(async () => {
-        try {
-          const controller = new AbortController();
-          const fetchTimeout = setTimeout(() => controller.abort(), 10000);
-          let statusRes;
-
-          try {
-            statusRes = await fetch(apiUrl(`/api/clips/${jobId}/status`), { signal: controller.signal, credentials: 'include' });
-          } catch (netErr) {
-            consecutiveFailures++;
-            console.warn(`[ClipPoll] Status network failure (${netErr.message}). Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
-            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-              clearInterval(clipPollInterval);
-              clipPollInterval = null;
-              return reject(new Error('Connection lost: 5 consecutive status requests failed or timed out.'));
-            }
-            return;
-          } finally {
-            clearTimeout(fetchTimeout);
-          }
-
-          if (!statusRes.ok) {
-            consecutiveFailures++;
-            console.warn(`[ClipPoll] Status HTTP ${statusRes.status}. Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
-            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-              clearInterval(clipPollInterval);
-              clipPollInterval = null;
-              const errData = await statusRes.json().catch(() => ({}));
-              const err = new Error(errData.message || 'Job status check failed: 5 consecutive requests failed.');
-              err.details = errData.details;
-              return reject(err);
-            }
-            return;
-          }
-
-          // Successful status response - reset consecutive network/HTTP failures
-          consecutiveFailures = 0;
-
-          const job = await statusRes.json();
-          const serverProgressAt = Number(job.lastProgressAt) || 0;
-
-          // Check if status, progress, or server lastProgressAt updated
-          const hasProgressed =
-            job.status !== lastKnownStatus ||
-            job.progress !== lastKnownProgress ||
-            (serverProgressAt > 0 && serverProgressAt > lastServerProgressAt);
-
-          if (hasProgressed) {
-            lastProgressTime = Date.now();
-            lastKnownStatus = job.status;
-            lastKnownProgress = job.progress;
-            if (serverProgressAt > lastServerProgressAt) {
-              lastServerProgressAt = serverProgressAt;
-            }
-          } else {
-            // Check for inactivity timeout (3 minutes without progress or status change)
-            if (Date.now() - lastProgressTime > INACTIVITY_TIMEOUT_MS) {
-              clearInterval(clipPollInterval);
-              clipPollInterval = null;
-              return reject(new Error('Job processing timed out: no status or progress updates for 3 minutes.'));
-            }
-          }
-
-          // Update stage text and progress bar
-          if (stageText) stageText.textContent = job.stage || 'Processing clip...';
-          if (barFill) barFill.style.width = `${Math.max(5, Math.min(100, job.progress || 10))}%`;
-
-          if (job.status === 'ready') {
-            clearInterval(clipPollInterval);
-            clipPollInterval = null;
-            if (barFill) barFill.style.width = '100%';
-            if (stageText) stageText.textContent = 'Clip ready!';
-            if (spinner) spinner.classList.add('hidden');
-            if (cancelBtn) cancelBtn.classList.add('hidden');
-            if (readyActions) readyActions.classList.remove('hidden');
-
-            // Obtain direct signed download URL pointing directly to Railway backend (bypasses proxy for large binary stream)
-            let directDownloadUrl = apiUrl(`/api/clips/${jobId}/file`);
-            try {
-              const linkRes = await fetch(apiUrl(`/api/clips/${jobId}/file-link`), { credentials: 'include' });
-              if (linkRes.ok) {
-                const linkData = await linkRes.json();
-                if (linkData.downloadUrl) {
-                  directDownloadUrl = linkData.downloadUrl;
-                }
-              }
-            } catch (linkErr) {
-              console.warn('Could not fetch signed file link, using fallback route:', linkErr);
-            }
-
-            const downloadFilename = `${(title || 'clip').replace(/[^a-zA-Z0-9_\-\. ]/g, '_').replace(/\s+/g, '_')}_${Math.floor(start)}-${Math.ceil(end)}.mp4`;
-
-            // Function to trigger attachment download
-            const triggerFileDownload = () => {
-              const a = document.createElement('a');
-              a.href = directDownloadUrl;
-              a.download = downloadFilename;
-              document.body.appendChild(a);
-              a.click();
-              document.body.removeChild(a);
-            };
-
-            // Wire up "Download again" button
-            if (downloadAgainBtn) {
-              downloadAgainBtn.onclick = () => triggerFileDownload();
-            }
-
-            // Check if Web Share API with File support is available (e.g. iPhone / Safari)
-            let canShareFile = false;
-            try {
-              if (navigator.canShare && typeof File !== 'undefined') {
-                const probeFile = new File([''], 'test.mp4', { type: 'video/mp4' });
-                canShareFile = Boolean(navigator.canShare({ files: [probeFile] }));
-              }
-            } catch (e) {
-              canShareFile = false;
-            }
-
-            if (canShareFile && shareBtn) {
-              shareBtn.classList.remove('hidden');
-              shareBtn.onclick = async () => {
-                try {
-                  shareBtn.disabled = true;
-                  const btnSpan = shareBtn.querySelector('span');
-                  if (btnSpan) btnSpan.textContent = 'Saving...';
-                  // Fetch binary directly from Railway via signed URL without proxy or cookie dependency
-                  const fileRes = await fetch(directDownloadUrl);
-                  const blob = await fileRes.blob();
-                  const fileObj = new File([blob], downloadFilename, { type: 'video/mp4' });
-                  await navigator.share({
-                    files: [fileObj],
-                    title: title || 'Clip'
-                  });
-                  showToast('Saved clip successfully!', 'success');
-                } catch (shareErr) {
-                  if (shareErr.name !== 'AbortError') {
-                    console.warn('Web Share failed, downloading file instead:', shareErr);
-                    triggerFileDownload();
-                  }
-                } finally {
-                  shareBtn.disabled = false;
-                  const btnSpan = shareBtn.querySelector('span');
-                  if (btnSpan) btnSpan.textContent = 'Save to Photos';
-                }
-              };
-            } else {
-              // Desktop & Android: Trigger automatic download immediately
-              triggerFileDownload();
-            }
-
-            showToast('Clip ready and downloading!', 'success');
-            resolve();
-          } else if (job.status === 'failed') {
-            clearInterval(clipPollInterval);
-            clipPollInterval = null;
-            if (progressPanel) progressPanel.classList.add('hidden');
-            const err = new Error(job.error || 'Video clipping failed.');
-            err.details = job.details;
-            reject(err);
-          } else if (job.status === 'cancelled') {
-            clearInterval(clipPollInterval);
-            clipPollInterval = null;
-            if (progressPanel) progressPanel.classList.add('hidden');
-            resolve();
-          }
-        } catch (pollErr) {
-          consecutiveFailures++;
-          console.warn(`[ClipPoll] Unexpected polling exception (${pollErr.message}). Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
-          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-            clearInterval(clipPollInterval);
-            clipPollInterval = null;
-            reject(pollErr);
-          }
-        }
-      }, 1500);
-    });
+    // Poll /api/clips/:jobId/status every 1s
+    await pollClipStatus(jobId, start, end, title, button);
 
   } catch (err) {
     console.error('Download failed:', err);
+    releaseWakeLock();
+    setButtonsActiveJobState(false);
+    localStorage.removeItem('clapclip_active_clip_job');
     if (progressPanel) progressPanel.classList.add('hidden');
+    if (err.message && (err.message.includes('fetch') || err.message.includes('Failed to fetch') || err.message.includes('NetworkError'))) {
+      setServerOnlineState(false);
+    }
     showToast(`Download Error: ${err.message}`, 'error', 8000, err.details);
   } finally {
     button.classList.remove('loading');
-    button.disabled = false;
+    setButtonsActiveJobState(false);
     button.innerHTML = originalContent;
   }
+}
+
+// Resumes any active in-flight jobs across page refresh / app switches
+function resumeActiveJobs() {
+  try {
+    const rawClip = localStorage.getItem('clapclip_active_clip_job');
+    if (rawClip) {
+      const info = JSON.parse(rawClip);
+      if (info && info.jobId) {
+        console.log(`[Resume] Resuming active clipping job: ${info.jobId}`);
+        activeClipJobId = info.jobId;
+        const progressPanel = document.getElementById('clip-progress-panel');
+        if (progressPanel) progressPanel.classList.remove('hidden');
+        acquireWakeLock();
+        setButtonsActiveJobState(true);
+        pollClipStatus(info.jobId, info.start, info.end, info.title).catch(() => {});
+      }
+    }
+  } catch (e) {
+    console.warn('Error reading clip job from localStorage:', e);
+  }
+
+  try {
+    const rawUp = localStorage.getItem('clapclip_active_upload_job');
+    if (rawUp) {
+      const info = JSON.parse(rawUp);
+      if (info && info.uploadId) {
+        console.log(`[Resume] Resuming active YouTube upload job: ${info.uploadId}`);
+        activeUploadJobId = info.uploadId;
+        const progressPanel = document.getElementById('clip-progress-panel');
+        if (progressPanel) progressPanel.classList.remove('hidden');
+        acquireWakeLock();
+        setUploadWarning(true);
+        setButtonsActiveJobState(true);
+        pollUploadStatus(info.uploadId, info.clipData, info.channelId, info.playlistId).catch(() => {});
+      }
+    }
+  } catch (e) {
+    console.warn('Error reading upload job from localStorage:', e);
+  }
+}
+
+// Immediate status poll on visibilitychange -> visible
+function initVisibilityWatcher() {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      if (activeClipJobId && clipPollTick) {
+        clipPollTick();
+      }
+      if (activeUploadJobId && uploadPollTick) {
+        uploadPollTick();
+      }
+    }
+  });
 }
