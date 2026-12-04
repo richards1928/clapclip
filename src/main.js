@@ -679,30 +679,16 @@ function setupEventListeners() {
     });
   }
 
-  // Demo Video Modal & Header Glow State
-  const DEMO_WATCHED_KEY = 'clapclip_demo_watched';
+  // Demo Video Modal
   const headerDemoBtn = document.getElementById('header-demo-btn');
   const placeholderDemoBtn = document.getElementById('placeholder-demo-btn');
   const demoVideoModal = document.getElementById('demo-video-modal');
   const closeDemoModalBtn = document.getElementById('close-demo-modal-btn');
   const demoVideoPlayer = document.getElementById('demo-video-player');
 
-  try {
-    if (localStorage.getItem(DEMO_WATCHED_KEY) === 'true' && headerDemoBtn) {
-      headerDemoBtn.classList.add('demo-watched');
-    }
-  } catch (e) { /* ignore storage errors */ }
-
   const openDemoModal = () => {
     if (!demoVideoModal) return;
     demoVideoModal.classList.remove('hidden');
-
-    if (headerDemoBtn) {
-      headerDemoBtn.classList.add('demo-watched');
-    }
-    try {
-      localStorage.setItem(DEMO_WATCHED_KEY, 'true');
-    } catch (e) { /* ignore storage errors */ }
 
     if (demoVideoPlayer) {
       demoVideoPlayer.currentTime = 0;
