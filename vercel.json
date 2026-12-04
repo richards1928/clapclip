@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://simpson-optimize-election-units.trycloudflare.com/api/:path*"
+      "destination": "https://composed-newsletter-norman-rss.trycloudflare.com/api/:path*"
     },
     {
       "source": "/(.*)",
