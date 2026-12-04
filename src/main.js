@@ -679,6 +679,71 @@ function setupEventListeners() {
     });
   }
 
+  // Demo Video Modal & Header Glow State
+  const DEMO_WATCHED_KEY = 'clapclip_demo_watched';
+  const headerDemoBtn = document.getElementById('header-demo-btn');
+  const placeholderDemoBtn = document.getElementById('placeholder-demo-btn');
+  const demoVideoModal = document.getElementById('demo-video-modal');
+  const closeDemoModalBtn = document.getElementById('close-demo-modal-btn');
+  const demoVideoPlayer = document.getElementById('demo-video-player');
+
+  try {
+    if (localStorage.getItem(DEMO_WATCHED_KEY) === 'true' && headerDemoBtn) {
+      headerDemoBtn.classList.add('demo-watched');
+    }
+  } catch (e) { /* ignore storage errors */ }
+
+  const openDemoModal = () => {
+    if (!demoVideoModal) return;
+    demoVideoModal.classList.remove('hidden');
+
+    if (headerDemoBtn) {
+      headerDemoBtn.classList.add('demo-watched');
+    }
+    try {
+      localStorage.setItem(DEMO_WATCHED_KEY, 'true');
+    } catch (e) { /* ignore storage errors */ }
+
+    if (demoVideoPlayer) {
+      demoVideoPlayer.currentTime = 0;
+      const playPromise = demoVideoPlayer.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => { /* ignore autoplay policy block */ });
+      }
+    }
+  };
+
+  const closeDemoModal = () => {
+    if (!demoVideoModal || demoVideoModal.classList.contains('hidden')) return;
+    demoVideoModal.classList.add('hidden');
+    if (demoVideoPlayer) {
+      demoVideoPlayer.pause();
+      demoVideoPlayer.currentTime = 0;
+    }
+  };
+
+  if (headerDemoBtn) {
+    headerDemoBtn.addEventListener('click', openDemoModal);
+  }
+  if (placeholderDemoBtn) {
+    placeholderDemoBtn.addEventListener('click', openDemoModal);
+  }
+  if (closeDemoModalBtn) {
+    closeDemoModalBtn.addEventListener('click', closeDemoModal);
+  }
+  if (demoVideoModal) {
+    demoVideoModal.addEventListener('click', (e) => {
+      if (e.target === demoVideoModal) {
+        closeDemoModal();
+      }
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && demoVideoModal && !demoVideoModal.classList.contains('hidden')) {
+      closeDemoModal();
+    }
+  });
+
   // Clipboard Paste Shortcut
   const pasteClipboardBtn = document.getElementById('paste-clipboard-btn');
   if (pasteClipboardBtn) {

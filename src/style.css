@@ -3412,6 +3412,269 @@ button.server-disabled {
 }
 
 /* ------------------------------------------------------------------------------
+   DEMO FEATURE: HEADER GLOW BUTTON & VIDEO MODAL
+   ------------------------------------------------------------------------------ */
+@keyframes demo-glow-pulse {
+  0%, 100% {
+    box-shadow: 0 0 8px rgba(255, 90, 31, 0.28), 0 0 14px rgba(168, 85, 247, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 16px rgba(255, 90, 31, 0.62), 0 0 28px rgba(168, 85, 247, 0.50);
+  }
+}
+
+@keyframes demo-shimmer-sweep {
+  0%, 62% {
+    transform: skewX(-22deg) translateX(-160%);
+    opacity: 0;
+  }
+  70% {
+    opacity: 1;
+  }
+  92% {
+    transform: skewX(-22deg) translateX(360%);
+    opacity: 1;
+  }
+  100% {
+    transform: skewX(-22deg) translateX(360%);
+    opacity: 0;
+  }
+}
+
+@keyframes demo-backdrop-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes demo-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.demo-header-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(var(--bg-panel), var(--bg-panel)) padding-box,
+    linear-gradient(135deg, #FF5A1F 0%, #a855f7 100%) border-box;
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: manipulation;
+  animation: demo-glow-pulse 2s ease-in-out infinite;
+  transition: transform var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.demo-header-btn::after {
+  content: '';
+  position: absolute;
+  top: -50%;
+  left: 0;
+  width: 48%;
+  height: 200%;
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    rgba(255, 90, 31, 0.16) 30%,
+    rgba(255, 255, 255, 0.58) 50%,
+    rgba(168, 85, 247, 0.18) 70%,
+    transparent 100%
+  );
+  transform: skewX(-22deg) translateX(-160%);
+  animation: demo-shimmer-sweep 4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+[data-theme="dark"] .demo-header-btn::after {
+  background: linear-gradient(
+    115deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 32%,
+    rgba(255, 255, 255, 0.36) 50%,
+    rgba(255, 255, 255, 0.06) 68%,
+    transparent 100%
+  );
+}
+
+.demo-header-btn .demo-btn-icon {
+  font-size: 0.7rem;
+  line-height: 1;
+  background: linear-gradient(135deg, #FF5A1F 0%, #a855f7 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.demo-header-btn:hover {
+  animation-play-state: paused;
+  transform: scale(1.05);
+  box-shadow: 0 0 20px rgba(255, 90, 31, 0.68), 0 0 34px rgba(168, 85, 247, 0.58);
+}
+
+.demo-header-btn:focus-visible {
+  outline: 2px solid var(--color-orange);
+  outline-offset: 2px;
+}
+
+/* Watched state: subtle static glow, no pulse or shimmer */
+.demo-header-btn.demo-watched {
+  animation: none;
+  box-shadow: 0 0 9px rgba(255, 90, 31, 0.18), 0 0 14px rgba(168, 85, 247, 0.16);
+}
+
+.demo-header-btn.demo-watched::after {
+  display: none;
+}
+
+.demo-header-btn.demo-watched:hover {
+  transform: scale(1.05);
+  box-shadow: 0 0 18px rgba(255, 90, 31, 0.52), 0 0 28px rgba(168, 85, 247, 0.44);
+}
+
+/* Mobile (under 768px): round play-only icon button in header */
+@media (max-width: 767px) {
+  .demo-header-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+  }
+
+  .demo-header-btn .demo-btn-label {
+    display: none;
+  }
+
+  .demo-header-btn .demo-btn-icon {
+    font-size: 0.78rem;
+    margin-left: 2px;
+  }
+}
+
+/* Demo Video Modal (Dark Glass across light & dark themes) */
+.demo-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 7, 12, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: demo-backdrop-fade 0.2s var(--ease-standard);
+}
+
+.demo-modal-backdrop.hidden {
+  display: none;
+}
+
+.demo-modal-dialog {
+  width: 100%;
+  max-width: 900px;
+  background: rgba(16, 18, 24, 0.86);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: var(--radius-lg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 24px 64px rgba(0, 0, 0, 0.65);
+  color: #F9FAFB;
+  overflow: hidden;
+  animation: demo-modal-in 0.24s var(--ease-standard);
+  will-change: transform, opacity;
+}
+
+.demo-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px 14px 22px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.demo-modal-header h3 {
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: #F9FAFB;
+  letter-spacing: -0.01em;
+}
+
+.demo-modal-close-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: rgba(249, 250, 251, 0.80);
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
+}
+
+.demo-modal-close-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+.demo-modal-close-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
+
+.demo-modal-body {
+  padding: 16px;
+}
+
+.demo-video-player {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: calc(100vh - 140px);
+  max-height: calc(100dvh - 140px);
+  border-radius: var(--radius-md);
+  background: #000000;
+  outline: none;
+}
+
+@media (max-width: 639px) {
+  .demo-modal-backdrop {
+    padding: 12px;
+  }
+
+  .demo-modal-header {
+    padding: 10px 12px 10px 16px;
+  }
+
+  .demo-modal-body {
+    padding: 10px;
+  }
+}
+
+/* ------------------------------------------------------------------------------
    ACCESSIBILITY: PREFERS REDUCED MOTION
    ------------------------------------------------------------------------------ */
 @media (prefers-reduced-motion: reduce) {
@@ -3427,5 +3690,12 @@ button.server-disabled {
   }
   .clip-progress-spinner {
     animation: none !important;
+  }
+  .demo-header-btn {
+    animation: none !important;
+    box-shadow: 0 0 10px rgba(255, 90, 31, 0.24), 0 0 16px rgba(168, 85, 247, 0.20);
+  }
+  .demo-header-btn::after {
+    display: none !important;
   }
 }

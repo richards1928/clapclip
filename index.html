@@ -168,6 +168,12 @@
             <span class="drawer-badge" id="drawer-counter-badge">0</span>
           </button>
 
+          <!-- Demo Video Button (just left of Studio Engine Active pill) -->
+          <button type="button" class="demo-header-btn" id="header-demo-btn" title="Watch ClapClip Demo" aria-label="Watch ClapClip Demo">
+            <span class="demo-btn-icon" aria-hidden="true">&#9654;</span>
+            <span class="demo-btn-label">Demo</span>
+          </button>
+
           <div class="studio-status-pill" title="Studio Video Processing Engine Ready">
             <span class="status-dot"></span>
             <span class="status-text">Studio Engine Active</span>
@@ -240,6 +246,10 @@
                           <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
                         </svg>
                         <span>Open a saved clip</span>
+                      </button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="placeholder-demo-btn">
+                        <span aria-hidden="true">&#9654;</span>
+                        <span>Watch Demo</span>
                       </button>
                     </div>
                   </div>
@@ -857,6 +867,24 @@
         <button type="button" id="offline-overlay-retry-btn" class="btn btn-primary btn-full-width">
           <span>Check Connection Again</span>
         </button>
+      </div>
+    </div>
+
+    <!-- 7. Demo Video Modal -->
+    <div id="demo-video-modal" class="demo-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="demo-modal-title">
+      <div class="demo-modal-dialog">
+        <div class="demo-modal-header">
+          <h3 id="demo-modal-title">How to use ClapClip</h3>
+          <button type="button" id="close-demo-modal-btn" class="demo-modal-close-btn" aria-label="Close Demo Video">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="demo-modal-body">
+          <video id="demo-video-player" class="demo-video-player" src="/demo.mp4" controls playsinline preload="metadata"></video>
+        </div>
       </div>
     </div>
 
