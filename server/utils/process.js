@@ -1,4 +1,4 @@
-import { spawn, exec } from 'child_process';
+import { spawn, execFile } from 'child_process';
 import { AppError, ErrorCodes } from './errors.js';
 
 /**
@@ -12,8 +12,10 @@ export function killProcessTree(childProc) {
   const pid = childProc.pid;
 
   if (process.platform === 'win32') {
+    const safePid = Number(pid);
+    if (!Number.isInteger(safePid) || safePid <= 0) return;
     try {
-      exec(`taskkill /pid ${pid} /T /F`, (err) => {
+      execFile('taskkill', ['/pid', String(safePid), '/T', '/F'], (err) => {
         if (err && !childProc.killed) {
           try { childProc.kill('SIGKILL'); } catch (e) { /* ignore */ }
         }

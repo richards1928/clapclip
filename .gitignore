@@ -8,14 +8,18 @@ cookies.txt
 
 # SQLite databases
 *.db
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 clipper.db
 
-# Runtime generated directories
+# Runtime generated directories & binaries
+bin/
 data/
 backups/
 logs/
+*.log
 node_modules/
 temp/
 dist/

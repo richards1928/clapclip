@@ -63,10 +63,10 @@ router.get('/', requireAuth, async (req, res, next) => {
           details: err.details || null
         });
       }
+      console.error('[DownloadRoute] Unexpected error:', err.stack || err.message);
       return res.status(500).json({
         error: 'PROCESSING_FAILED',
-        message: err.message || 'An unexpected error occurred during video clipping.',
-        details: err.stack || null
+        message: 'An unexpected error occurred during video clipping. Please try again.'
       });
     }
   }

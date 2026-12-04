@@ -126,7 +126,7 @@ export function createJobDirectory(jobId) {
  */
 export function getJobPaths(jobId, title = 'clip') {
   const jobDir = createJobDirectory(jobId);
-  const safeTitle = (title || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_').toLowerCase();
+  const safeTitle = ((title || 'clip').replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^[_-]+/, '').slice(0, 80).toLowerCase()) || 'clip';
 
   return {
     jobDir,

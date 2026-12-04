@@ -4,198 +4,195 @@
 
 [![Node.js](https://img.shields.io/badge/Node.js-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black)](https://developer.mozilla.org/en-US/docs/Web/JavaScript)
+[![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)](https://vercel.com/)
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 [![SQLite](https://img.shields.io/badge/SQLite-07405E?style=flat-square&logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![YouTube API](https://img.shields.io/badge/YouTube_API-FF0000?style=flat-square&logo=youtube&logoColor=white)](https://developers.google.com/youtube/v3)
 
 ---
 
-ClapClip is a self-hosted web application that allows users to connect their YouTube channel, trim specific portions of YouTube videos using start and end timestamps, upload the generated clip directly to YouTube, and automatically add it to a selected playlist.
+ClapClip is a modern, mobile-friendly YouTube video clipper and publishing studio. Paste any YouTube link (including Shorts and livestreams), trim exact IN/OUT boundaries with precision playback, download MP4 clips of any length, or upload directly to your connected YouTube channel and playlists.
 
 ---
 
 ## 🚀 Key Features
 
-* **Google OAuth 2.0 Authentication**: Secure authentication and channel management with access and refresh token rotation.
-* **Multiple YouTube Channel Support**: Connect and manage multiple YouTube channels from a single dashboard.
-* **Playlist Synchronization**: Dynamically fetch and sync playlists from your YouTube channel for automatic targeting.
-* **Timestamp-based Video Clipping**: Trim specific portions of any YouTube video by providing start and end timestamps.
-* **FFmpeg Video Processing**: Server-side video trimming, stream merging, and container wrapping for high-quality `.mp4` outputs.
-* **yt-dlp Integration**: High-performance extraction of stream segments without download overhead for full videos.
-* **Direct Upload to YouTube**: Publish trimmed clips directly to YouTube with automated title, description, and privacy settings.
-* **Automatic Playlist Assignment**: Automatically add clips to selected playlists immediately after a successful upload.
-* **Upload History Dashboard**: Monitor status logs (`pending`, `uploading`, `completed`, `failed`) and upload tracking metrics.
-* **SQLite Database**: Lightweight local data persistence for channels, playlists, and uploads history tracking.
-* **Docker Support**: Containerized environment ensuring all system dependencies (FFmpeg, python3, yt-dlp) are bundled seamlessly.
-* **Railway Deployment Ready**: Production-ready configurations for deployment in cloud environments like Railway.
+* **No Clip Length Limit**: Trim and export clips of any length (16 minutes, 1 hour, or longer). Finished MP4 files are streamed directly from disk with HTTP `206` Range support instead of buffering in memory, with no hardcoded yt-dlp/FFmpeg timeouts.
+* **Interactive Studio Editor**:
+  * Dual **IN / OUT boundary slider** with live timecodes and duration readout.
+  * Configurable **Step Sizes** (`0.5s`, `1s`, `2s`, `5s`, `10s`, `15s`, `30s`, `60s`, or custom step) and **Sync IN / Sync OUT** nudging.
+  * **Play Cut** preview playback and **Seamless Loop** toggle.
+  * **Cut & Export MP4** with live percentage, speed, and ETA progress plus cancel & resume support.
+* **Built-In Demo / How To Use Video**: Glowing **`▶ DEMO`** pill in the header and **`▶ HOW TO USE`** primary call-to-action in the empty state open a dark-glass video modal (`/demo.mp4`) with keyboard (`Esc`), X button, and backdrop close support, plus full `prefers-reduced-motion` accessibility.
+* **Media Bin / Studio Bin & Library**: Save, search, edit, share, download, or clear clips across sessions.
+* **YouTube Channels & Playlists**:
+  * **Google OAuth 2.0** with Brand Account selection (`prompt=consent select_account`) and per-visitor session isolation.
+  * **Auto-Sync All Playlists** (paginated up to 500 playlists, including public, unlisted, and private), one-tap refresh, and inline **+ New Playlist** creation.
+  * **Privacy Selector** (`Public` / `Unlisted` / `Private`, default `Unlisted`, remembered locally), **Upload Success Card**, and automatic reconnect prompts if tokens expire.
+  * **Upload History Dashboard**: Track upload logs (`pending`, `uploading`, `completed`, `failed`) with direct YouTube links.
+* **Livestream Segment Support**: Extracts past segments from `youtube.com/live/...` URLs using `--download-sections` (and `--live-from-start` for active/DVR livestreams).
+* **Light & Dark Theme + Mobile-First Layout**: Full light and dark glassmorphic themes, responsive mobile bottom navigation, 44px+ touch targets, and iOS Safari "Save to Photos" via Web Share API.
+* **Flexible Deployment**: Deploy the frontend on **Vercel** with a local PC + Cloudflare Quick Tunnel (`npm run go-live`), or run 24/7 with **Docker** / **Railway**.
 
 ---
 
 ## 🛠️ Tech Stack
 
 ### Frontend
-* **HTML5**: Structured document layouts.
-* **CSS3**: Premium custom styling featuring a glassmorphic dark-theme design, Outfit & Plus Jakarta Sans typography, and responsive grid structures.
-* **Vanilla JavaScript**: ES Modules managing state bindings, API requests, and event configurations.
+* **HTML5 & CSS3**: Responsive light/dark glassmorphic design system (`Inter` & `JetBrains Mono` typography).
+* **Vanilla JavaScript (ES Modules)**: State management, YouTube Iframe Player API controller, job polling, and modal workflows.
 
 ### Backend
-* **Node.js**: Server environment executing backend routing.
-* **Vite Middleware**: Dev server framework integration (`configureServer` lifecycle) for unified routing.
-* **SQLite**: Lightweight database persistence via `sqlite3`.
-
-### Libraries & Utilities
-* **yt-dlp**: Segment-based stream extraction wrapper.
-* **FFmpeg**: Merging video/audio streams and final container wrapping (via `ffmpeg-static`).
-* **sqlite3**: DB driver interfacing and query handling.
-* **Google APIs**: YouTube Data API v3 and OAuth 2.0 integration libraries.
+* **Node.js & Express 5**: Modular API server (`server/app.js`, `server/routes/*`, `server/services/*`) also mounted inside Vite dev middleware (`vite.config.js`).
+* **SQLite (`sqlite3`)**: Persistent per-visitor storage for encrypted channel tokens, cached playlists, and upload logs.
+* **yt-dlp & FFmpeg (`ffmpeg-static`)**: Section-based stream extraction, stream-copy trimming, and resumable chunked YouTube uploads.
 
 ### Deployment
-* **Docker / docker-compose**: Multi-stage runner environment.
-* **Railway**: Web app and SQLite deployment optimization.
+* **Vercel**: Static frontend hosting + `/api/:path*` proxy rewrite + edge security headers.
+* **Cloudflare Quick Tunnel (`npm run go-live`)**: Zero-cost backend hosting from your Windows PC.
+* **Docker / Railway**: Self-contained Linux container with `ffmpeg`, `python3`, and `yt-dlp` pre-installed.
 
 ---
 
 ## 🏛️ System Architecture
 
 ```text
-                                  +-----------------------+
-                                  |   ClapClip Frontend   |
-                                  | (HTML5 / Vanilla CSS) |
-                                  +-----------+-----------+
-                                              |
-                                     HTTP API | (/api/*)
-                                              v
-+---------------------------------------------+---------------------------------------------+
-|                                  Vite Dev Server (Node.js)                                 |
-|                                                                                           |
-|  +--------------------+    +--------------------+    +--------------------+               |
-|  |   OAuth Handler    |    |  Database Methods  |    |  Video Processor   |               |
-|  |  (Token exchange / |    |   (src/db.js /     |    | (yt-dlp & ffmpeg)  |               |
-|  |    refreshes)      |    |    clipper.db)     |    |                    |               |
-|  +---------+----------+    +---------+----------+    +---------+----------+               |
-+------------|-------------------------|-------------------------|--------------------------+
-             |                         |                         |
-             | HTTP (OAuth / API)      | SQL Queries             | Process Spawn / Streams
-             v                         v                         v
-   +---------+---------+     +---------+---------+     +---------+---------+
-   |   Google APIs     |     |   clipper.db      |     |  Local Filesystem |
-   |  (YouTube v3)     |     | (SQLite Database) |     |     (./temp/)     |
-   +-------------------+     +-------------------+     +-------------------+
+Browser (Desktop / Mobile Safari & Android)
+   │
+   ├──► Static Frontend (Vercel dist/ or local Vite/Express)
+   │       ├── UI, Studio Editor, Demo Modal (/demo.mp4)
+   │       └── /api/* requests (same-origin proxy via vercel.json)
+   ▼
+Express API Backend (Local PC + Cloudflare Tunnel, or Docker / Railway)
+   ├── Middleware: Security Headers, Signed Session Cookies, Rate Limiter
+   ├── Video Pipeline: yt-dlp (--download-sections) ➔ FFmpeg ➔ Streamed MP4
+   ├── YouTube Service: OAuth 2.0 + Resumable 5MB Chunked Uploads + Playlists
+   └── SQLite DB (DATA_DIR/clipper.db, AES-256-GCM encrypted tokens)
 ```
 
 ---
 
-## 📸 Screenshots
+## 📸 Screenshots & UI Overview
 
-> [!NOTE]
-> Below are UI placeholders representing the modern glassmorphic interface layout.
-
-* **Dashboard Overview**: `[Screenshot Placeholder: Dashboard Screenshot]`
-* **YouTube Upload Flow**: `[Screenshot Placeholder: Clip Upload Form]`
-* **YouTube Channel Connections**: `[Screenshot Placeholder: Connected Channels]`
-* **Upload Audit Logs**: `[Screenshot Placeholder: Upload History]`
+* **Studio Workspace (Desktop & Mobile)**: Master cinema player stage with dual IN/OUT boundary sliders, step size bar (`0.5s`–`60s` + custom), Sync IN/OUT buttons, Play Cut preview, Seamless Loop toggle, and Cut & Export MP4.
+* **Empty State & Demo Modal**: "No Video Loaded" stage featuring **Paste a link**, **Open a saved clip**, and the animated **`▶ HOW TO USE`** button alongside the top-right glowing **`▶ DEMO`** pill—both launching the centered dark-glass tutorial modal.
+* **Media Bin & Library**: Searchable saved clips panel (side inspector on desktop, slide-over drawer + bottom nav tab on mobile) with one-tap download, share, edit, delete, and Clear All confirmation.
+* **Channels & Upload History**: Multi-channel connection dashboard with Brand Account support, paginated playlist sync, visibility selector, reconnect alerts, upload history table, and the Upload Success Card.
 
 ---
 
-## 📦 Installation & Setup Guide
+## 💻 Running Locally on Windows (PowerShell)
 
 ### 1. Prerequisites
-- **Node.js**: v20.0.0 or later (`node -v`)
-- **FFmpeg**: Bundled automatically via `ffmpeg-static` (or use system FFmpeg if globally in PATH).
-- **yt-dlp**: Downloaded automatically into `./bin/` on initial run or platform bootstrap.
+* **Node.js**: v20.0.0 or later (`node -v`).
+* **FFmpeg**: Bundled via `ffmpeg-static`, or install system FFmpeg via Winget:
+  ```powershell
+  winget install Gyan.FFmpeg
+  ```
+* **PowerShell Script Policy**: If PowerShell blocks `npm` with *"running scripts is disabled on this system"*, run once:
+  ```powershell
+  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+  ```
+* **yt-dlp**: Automatically downloaded into `./bin/` on first run (update anytime with `npm run update:ytdlp`).
 
-### 2. Environment Variables Configuration
-Copy the template to your local `.env`:
-```bash
-# Windows
+### 2. Configure Environment Variables
+Copy `.env.example` to `.env` and fill in your values:
+```powershell
+cd "C:\mama 1st project"
 copy .env.example .env
-
-# macOS / Linux
-cp .env.example .env
 ```
 
-Configure your `.env` keys:
 | Variable | Description | Required? |
 |---|---|---|
 | `GOOGLE_CLIENT_ID` | Google Cloud OAuth 2.0 Web Client ID. | **Required** for YouTube Upload & Playlists |
 | `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth 2.0 Web Client Secret. | **Required** for YouTube Upload & Playlists |
-| `ENCRYPTION_KEY` | 32+ character key used to encrypt OAuth refresh tokens at rest in SQLite. | **Required** |
-| `API_SECRET` | Secret key used for signing per-visitor session cookies and Bearer authorization. | **Recommended** |
-| `APP_BASE_URL` | Canonical app domain URL (e.g. `https://clapclip-lordwillprovide.vercel.app`). Used for Google OAuth redirect URIs. | **Required** in production |
-| `HOST` | Network interface binding. Set to `0.0.0.0` to allow phones on the same Wi-Fi. | Optional (Default: `0.0.0.0`) |
-| `PORT` | Web server listening port. | Optional (Default: `5173`) |
-| `COOKIES_FILE` | Path to a Netscape `cookies.txt` file (for age-restricted or private clips). | Optional |
-| `YTDLP_PLAYER_CLIENTS` | Extractor client chain passed on retry attempt 2 (e.g. `default,web_safari`). | Optional (Default: `default,web_safari`) |
-| `YTDLP_PATH` | Explicit path to a custom `yt-dlp` executable if not using `./bin/`. | Optional |
-| `DATABASE_PATH` | Path to SQLite database file. | Optional (Default: `./clipper.db`) |
-| `ADMIN_CLAIM_TOKEN` | Secret token to claim orphaned channels created prior to multi-tenant isolation. | Optional |
+| `ENCRYPTION_KEY` | 32+ char random secret for AES-256-GCM token encryption in SQLite. | **Required** |
+| `SIGNING_SECRET` | 32+ char random secret for HMAC-signed direct MP4 download URLs. | **Recommended** |
+| `API_SECRET` | Secret for signing visitor session cookies and Bearer API auth. | **Recommended** |
+| `APP_BASE_URL` | Canonical public URL (e.g. `https://your-app.vercel.app`) for OAuth `/api/callback`. | **Required** in production |
+| `FRONTEND_URL` | Frontend origin URL for OAuth redirect. | **Required** in production |
+| `ALLOWED_ORIGINS` | Comma-separated CORS origins (must include your Vercel domain). | **Required** in production |
+| `DATA_DIR` | Persistent directory for SQLite DB & temp job folders (default `./data`). | Optional |
+| `PUBLIC_BACKEND_URL` | Public backend origin for direct signed downloads (auto-set by `go-live`). | Optional |
+| `COOKIES_FILE` / `YTDLP_COOKIES_B64` | Optional Netscape `cookies.txt` path or base64 content for age-restricted/bot-checked videos. | Optional |
+| `PORT` / `HOST` | Server port (default `5173`) and bind host (default `0.0.0.0`). | Optional |
 
 > [!TIP]
-> Generate a secure `ENCRYPTION_KEY` via terminal:
-> ```bash
+> Generate a secure 32-byte hex secret for `ENCRYPTION_KEY`, `SIGNING_SECRET`, or `API_SECRET`:
+> ```powershell
 > node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 > ```
 
-### 3. Install Dependencies
-```bash
+### 3. Install & Start
+```powershell
+cd "C:\mama 1st project"
 npm install
+npm run dev
 ```
+Open the `http://localhost:5173` URL printed by Vite in your browser (or use `npm start` for production mode with automatic LAN IP output for phone access over Wi-Fi).
 
-### 4. Updating yt-dlp
-YouTube frequently updates its web player. To ensure reliable extraction, keep `yt-dlp` updated:
-```bash
-npm run update:ytdlp
-```
-*Note: On server boot, ClapClip automatically checks the current `yt-dlp` version and logs it to stdout.*
-
-### 5. Running the Application
-- **Development Mode**:
-  ```bash
-  npm run dev
-  ```
-- **Production Mode (with automatic LAN IP detection for mobile)**:
-  ```bash
-  npm start
-  ```
-  On launch, ClapClip binds to `0.0.0.0:5173` and prints your local Wi-Fi / Ethernet IPv4 address (e.g. `http://192.168.1.6:5173/`). You can open this address from your iPhone or Android phone on the same network.
-
-### 6. Testing & Build
-```bash
-# Run all unit, database, and processing engine tests
+### 4. Tests & Production Build
+```powershell
+# Run SQLite and video engine test suites
 npm test
 
-# Compile client assets for production
+# Build production frontend bundle (copies public/demo.mp4 -> dist/demo.mp4)
 npm run build
 ```
 
 ---
 
-## ⚠️ Known Limitations & Operational Considerations
+## 🌐 Deployment
+
+See [DEPLOY.md](DEPLOY.md) for the complete step-by-step deployment walkthrough.
+
+### 1. Vercel (Frontend + API Proxy)
+* **Build Settings**: Framework Preset `Vite`, Build Command `npm run build`, Output Directory `dist`.
+* **Environment Variables**: Leave `VITE_API_BASE_URL` unset/empty when using the `/api/:path*` proxy rewrite in `vercel.json`. On your backend host, set `APP_BASE_URL`, `FRONTEND_URL`, and `ALLOWED_ORIGINS` to your Vercel URL, plus `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ENCRYPTION_KEY`, `SIGNING_SECRET`, and `API_SECRET`.
+* **Long Clips & `maxDuration` Note**: ClapClip's `vercel.json` serves the static `dist/` frontend (including `/demo.mp4`) and proxies `/api/:path*` to the standalone Express backend (downloading large MP4 files directly from the backend via signed URLs). If you ever deploy `/api` routes as **Vercel Serverless Functions**, set `"functions": { "api/**": { "maxDuration": 300 } }` (Pro; `60` on Hobby) in `vercel.json`. Even with max `maxDuration`, Vercel's serverless execution time and response payload size limits can still cut off very long clips—use the **local PC + Cloudflare Tunnel**, **Docker**, or **Railway** backend for unlimited-length clips.
+
+### 2. Free Hosting: Windows PC + Cloudflare Tunnel
+Run the frontend on Vercel and the backend on your Windows PC with one command:
+```powershell
+npm run go-live
+```
+This starts `cloudflared`, updates the `/api/:path*` rewrite in `vercel.json`, commits/pushes to trigger Vercel redeploy, and starts the production backend with `PUBLIC_BACKEND_URL`.
+
+### 3. Docker & Railway (24/7 Cloud Backend)
+* **Docker**:
+  ```bash
+  docker compose up --build -d
+  ```
+  The `Dockerfile` uses `node:20-slim`, installs `ffmpeg` and `python3`, downloads the latest Linux `yt-dlp` binary, and runs as the non-root `node` user.
+* **Railway**:
+  1. Connect the repo and mount a persistent volume at `/app/data`.
+  2. Set `DATA_DIR=/app/data`, `NODE_ENV=production`, and your OAuth/encryption env vars (set `RAILWAY_RUN_UID=0` if the mounted volume is owned by root).
+  3. Point the `/api/:path*` rewrite destination in `vercel.json` to your Railway domain.
+
+---
+
+## 🛡️ Security
+
+ClapClip includes layered security controls across backend and frontend:
+* **Encrypted Credentials at Rest**: OAuth access tokens, refresh tokens, and client secrets are encrypted in SQLite using **AES-256-GCM** (`ENCRYPTION_KEY`) and are never logged or returned to the frontend.
+* **Per-Visitor Isolation & CSRF Protection**: Each visitor receives a signed `HttpOnly; SameSite=Lax` (`Secure` in production) session cookie (`owner_id`) isolating their channels, playlists, and upload logs. Google OAuth uses an HMAC-signed, single-use server-side `state` nonce (never embedding `clientSecret` in URLs).
+* **Command Injection Prevention**: Every `yt-dlp`, `ffmpeg`, and process termination call uses `spawn`/`spawnSync`/`execFile` with strict argument arrays and `shell: false`. Start/end times are validated as finite non-negative numbers with `end > start`.
+* **Strict URL & Path Validation**: The server only accepts strict 11-character YouTube video IDs (`/^[a-zA-Z0-9_-]{11}$/`) and builds YouTube URLs server-side (blocking `file://`, SSRF, and non-YouTube domains). The frontend enforces a strict `youtube.com` / `youtu.be` hostname allowlist. Temp job folders use random UUIDs with path-traversal containment checks and sanitized filenames.
+* **Automatic Temp Cleanup**: Temporary files are cleaned up on completion, error, cancellation, client disconnect, TTL sweep, and server restart.
+* **XSS Protection**: All user- and YouTube-supplied strings (titles, tags, channel names, playlist titles, upload logs, toast messages) are rendered via `textContent` or HTML-escaped, with strict `https://` URL checks.
+* **Rate Limiting & Security Headers**: Sliding-window per-IP rate limiting (with stricter caps on download/upload creation endpoints), constant-time `API_SECRET` Bearer verification, clean error responses with no stack traces, and `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, CSP, and HSTS headers across Express and Vercel.
+
+---
+
+## ⚠️ YouTube & Operational Notes
 
 > [!WARNING]
-> **Back up ENCRYPTION_KEY**: If it is lost or changed, all connected channels must be reconnected, as stored OAuth tokens cannot be decrypted without the original key.
+> **Back up `ENCRYPTION_KEY`**: If lost or changed, stored OAuth tokens cannot be decrypted and channels will need to be reconnected.
 
-1. **Video Accessibility Restrictions**:
-   - **Private videos**: Only work if the cookies' Google account has been given access to that video; otherwise they can't be downloaded.
-   - **Region-locked videos**: Blocked by the server's country; cookies don't help (it would need a server in an allowed region).
-   - **Age-restricted videos**: Need a `COOKIES_FILE` from a signed-in, age-verified account.
-   - **Removed / members-only (without membership)**: Can't be downloaded.
-
-2. **YouTube Data API v3 Quotas**:
-   - Standard Google Cloud projects receive a default allocation of **10,000 quota units per day**.
-   - A video upload (`videos.insert`) consumes **1,600 units**.
-   - Adding a clip to a playlist (`playlistItems.insert`) consumes **50 units**.
-   - Listing playlists / channels consumes **1 to 5 units**.
-   - If your quota is exhausted, ClapClip detects HTTP 403 `quotaExceeded` and provides a clear alert. Quotas reset daily at midnight Pacific Time (PST).
-
-3. **Clip Duration & Concurrency Limits**:
-   - **No clip length limit**: Any valid IN/OUT range is supported for both downloads and YouTube uploads. (Note: YouTube requires channel verification at `youtube.com/verify` to upload videos longer than 15 minutes.)
-   - The in-memory job manager processes up to **2 concurrent downloads/trims** simultaneously; any additional requests are cleanly queued (`status: queued`).
-   - Completed clip files are retained for **30 minutes** before being swept automatically from `./temp/`.
-
-4. **Mobile Download Behavior**:
-   - **iOS / iPadOS (Safari)**: Uses the native Web Share API (`navigator.share`) allowing direct "Save to Photos" / "Save Video" with a single tap.
-   - **Android / Desktop**: Delivers direct streaming attachment download with dual RFC 5987 Unicode filename headers and HTTP 206 Range support.
+1. **YouTube 15-Minute Verification Limit**: Clips longer than 15 minutes can be downloaded and uploaded with no ClapClip cap, but YouTube requires channel verification to publish videos over 15 minutes. If an unverified channel attempts an upload over 15 minutes, ClapClip displays: *"Your YouTube channel must be verified to upload videos longer than 15 minutes — verify at youtube.com/verify."*
+2. **Video Accessibility**: Private, age-restricted, or bot-checked videos require a valid `COOKIES_FILE` / `YTDLP_COOKIES_B64`; region-locked videos depend on server location.
+3. **YouTube Data API v3 Quotas**: Default Google Cloud projects get **10,000 units/day** (`videos.insert` = 1,600 units, `playlistItems.insert` = 50 units). Quotas reset daily at midnight Pacific Time.
+4. **Concurrency & Retention**: Up to **2 concurrent clip jobs** run at once (extras queue cleanly), and finished clips are retained for **30 minutes** before automatic cleanup.
 
 ---
 
@@ -203,89 +200,66 @@ npm run build
 
 ```text
 .
-├── bin/                       # Automatically downloaded platform-specific yt-dlp binaries
-├── dist/                      # Production bundles compiled from source assets
-├── node_modules/              # Node dependencies packages
-├── scratch/                   # Developer script testing folder
-├── src/                       # Main source code directory
-│   ├── db.js                  # Database connection, helper queries, and schema initializer
-│   ├── main.js                # Frontend controllers, event handlers, and API bindings
-│   └── style.css              # Main dark-mode glassmorphic stylesheets
-├── temp/                      # Working folder for downloaded video clips (auto-cleaned)
-├── tests/                     # Integration and unit test cases
-├── .dockerignore              # Specifies files to ignore during Docker builds
-├── .env                       # Environment configuration secrets (GOOGLE_CLIENT_ID/SECRET)
-├── .gitignore                 # Files excluded from git version control
-├── clipper.db                 # Local SQLite database instance (auto-created on start)
-├── docker-compose.yml         # Docker orchestration definition
-├── Dockerfile                 # Container image build configuration
-├── index.html                 # Main interface template file
-├── package.json               # Manifest dependencies configuration
-├── PROJECT_STATUS.md          # Current system status audit document
-├── README.md                  # This file
-└── vite.config.js             # Vite development server, endpoints, and video processing routines
-```
-
----
-
-## 🔄 How It Works
-
-### 1. Channel OAuth Connection Flow
-1. **Initiation**: The client clicks "Connect Channel". The frontend queries `GET /api/config` to check if a `.env` file contains credentials.
-2. **Consent Redirection**: The server routes `GET /api/auth`, bundles credentials (or environment fallbacks) and scopes (`youtube.upload`, `youtube.readonly`, and `youtube`), and redirects to Google Accounts.
-3. **Callback & Exchange**: The user signs in and is redirected back to `GET /api/callback`. The server exchanges the authorization code for access & refresh tokens, queries Google for YouTube channel details, and stores credentials in the local `channels` table in `clipper.db`.
-4. **Integration**: A script closes the popup, sends channel info to the parent window, and displays the channel as connected.
-
-### 2. Clipping & Download Flow
-1. The user inputs a YouTube video link, start/end timestamps, and clicks "Download Clip".
-2. The browser requests `GET /api/download` with video params.
-3. The server ensures the OS-specific `yt-dlp` binary is downloaded/present inside the `./bin/` directory.
-4. The server runs `yt-dlp` in a child process with arguments:
-   `--download-sections "*start_seconds-end_seconds"`
-5. `yt-dlp` downloads the section, calls `ffmpeg` to merge streams into a clean `.mp4` file in `./temp/`, and the server pipes the stream download back to the client as an attachment.
-6. The temp file is automatically deleted from the server once stream delivery completes.
-
-### 3. YouTube Upload & Playlist Assignment Flow
-1. The user selects a connected channel, start/end timestamps, fills metadata fields (title, description, playlist), and clicks "Upload to YouTube".
-2. The browser initiates a request to `POST /api/upload-youtube`.
-3. The server logs the transaction in the `uploads` table (status: `pending`), checks if the channel token has expired, and automatically requests a fresh token using `refresh_token` if necessary.
-4. The video is trimmed locally to a `.mp4` file in the `./temp/` directory.
-5. The server creates a multipart payload consisting of metadata (JSON) and media content (binary file data) separated by boundaries, and posts it to:
-   `https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status`
-6. Once uploaded, Google returns the new Video ID.
-7. **Playlist insertion**: If a playlist ID is selected, the server performs a `POST` request to `https://www.googleapis.com/youtube/v3/playlistItems?part=snippet` using the `youtube` management scope.
-8. The database record is marked as `completed` with the returned YouTube Video ID, and the temporary file is deleted.
-
----
-
-## 🔗 Upload Workflow
-
-```text
-Connect Channel ➔ Sync Playlists ➔ Paste YouTube URL ➔ Select Start & End Time ➔ Generate Trimmed Clip ➔ Upload to YouTube ➔ Automatically Add to Playlist ➔ View Upload History
-```
-
-### Sequence Flow Detail
-
-```mermaid
-sequenceDiagram
-    participant UI as Client UI
-    participant Backend as Express/Vite Dev Server
-    participant DB as SQLite Database
-    participant YT as YouTube API
-    
-    UI->>Backend: POST /api/upload-youtube
-    Note over Backend: Create database record (Status: pending)
-    Backend->>DB: INSERT INTO uploads
-    Backend->>DB: Get Channel credentials (Tokens)
-    DB-->>Backend: Credentials Row
-    Note over Backend: Validate / Refresh access token
-    Backend->>Backend: Trim video using yt-dlp & ffmpeg
-    Note over Backend: Write multipart/related data stream
-    Backend->>YT: POST /upload/youtube/v3/videos
-    YT-->>Backend: Video ID (e.g., TyNJbGOf1ZI)
-    Note over Backend: Execute Playlist Assignment Workflow
-    Backend->>DB: Update uploads (Status: completed, VideoId)
-    Backend->>UI: Respond Success (200 OK)
+├── public/
+│   └── demo.mp4               # Built-in "How to use ClapClip" demo video
+├── server/
+│   ├── app.js                 # Express app, CORS, middleware & error handling
+│   ├── index.js               # Production HTTP server entry (timeouts disabled)
+│   ├── middleware/
+│   │   ├── auth.js            # Signed visitor sessions & Bearer API_SECRET guard
+│   │   ├── rateLimit.js       # Per-IP sliding-window & heavy-job rate limiter
+│   │   └── security.js        # CSP, HSTS, X-Frame-Options, Referrer-Policy
+│   ├── routes/
+│   │   ├── auth.js            # Google OAuth 2.0 + signed CSRF state callback
+│   │   ├── channels.js        # Per-visitor channel list & disconnect routes
+│   │   ├── clips.js           # Async clip jobs, signed file-links & Range streaming
+│   │   ├── config.js          # OAuth environment availability check
+│   │   ├── download.js        # Direct streaming clip download route
+│   │   ├── health.js          # Health check endpoint (GET /api/health)
+│   │   ├── index.js           # Central /api router
+│   │   ├── playlists.js       # Paginated playlist sync & creation endpoints
+│   │   └── uploads.js         # Async YouTube resumable upload jobs & history
+│   ├── services/
+│   │   ├── ffmpeg.js          # FFmpeg resolution, stream probing & trimming
+│   │   ├── jobManager.js      # Job queue, progress parser, TTL & orphan sweeps
+│   │   ├── queue.js           # Upload concurrency queue
+│   │   ├── signing.js         # HMAC signed direct download URL generator
+│   │   ├── storage.js         # DATA_DIR checks, isolated job dirs & disk guard
+│   │   ├── videoProcessor.js  # End-to-end yt-dlp + FFmpeg clipping pipeline
+│   │   ├── youtube.js         # Resumable chunked uploads, playlists & error parser
+│   │   └── ytdlp.js           # yt-dlp binary manager, retries & livestream support
+│   └── utils/
+│       ├── errors.js          # Structured AppError & yt-dlp stderr classifier
+│       ├── helpers.js         # Video ID validation, cookie parser & SSRF guard
+│       ├── logger.js          # Request & audit logging helpers
+│       └── process.js         # Safe spawn/execFile runner with tree kill
+├── scripts/
+│   ├── go_live.js             # Windows Cloudflare Tunnel + Vercel auto-redeploy
+│   └── update_ytdlp.js        # Updates local yt-dlp binary
+├── src/
+│   ├── auditLogger.js         # Audit event logger
+│   ├── backup.js              # SQLite backup utility
+│   ├── config.js              # Startup environment validation
+│   ├── db.js                  # SQLite schema, migrations & AES-256-GCM encryption
+│   ├── main.js                # Frontend studio UI, demo modal, polling & uploads
+│   ├── player.js              # YouTube Iframe Player wrapper & URL validator
+│   ├── storage.js             # Local media bin storage helpers
+│   └── style.css              # Light & dark glassmorphic studio stylesheet
+├── tests/
+│   ├── phase3_engine.test.js  # Engine, security, OAuth & long-clip unit tests
+│   ├── phase3_realworld_tests.js # Optional live YouTube integration tests
+│   └── youtube.test.js        # SQLite multi-tenant & foreign-key test suite
+├── .dockerignore
+├── .env.example
+├── .gitignore
+├── DEPLOY.md                  # Full deployment guide (Vercel + Tunnel / Docker / Railway)
+├── docker-compose.yml
+├── Dockerfile
+├── index.html                 # Studio application HTML shell
+├── package.json
+├── README.md
+├── vercel.json                # Vercel build, security headers & /api proxy rewrites
+└── vite.config.js             # Vite dev server mounting Express API middleware
 ```
 
 ---
@@ -293,11 +267,13 @@ sequenceDiagram
 ## 🗺️ Roadmap
 
 ### Completed Features
-- [x] **OAuth Authentication**: Google OAuth 2.0 flow integrated.
-- [x] **Playlist Sync**: Automatic channel playlists fetching and local database caching.
-- [x] **Upload History**: Persistence tracking of operations inside `clipper.db`.
-- [x] **Direct Upload**: Streamlined clip uploads to authorized channels.
-- [x] **Video Trimming**: High-performance trimming with `yt-dlp` and `ffmpeg`.
+- [x] **OAuth Authentication & Multi-Tenant Isolation**: Google OAuth 2.0 with Brand Account selection, CSRF state protection, and per-visitor SQLite isolation.
+- [x] **Precision Preview Player & Trimming**: Dual IN/OUT boundary sliders, step sizes (`0.5s`–`60s` + custom), Sync IN/OUT, Play Cut preview, and Seamless Loop.
+- [x] **Unlimited Clip Length & Streaming**: Removed duration limits; streams long clips with HTTP 206 Range support and livestream `--live-from-start` support.
+- [x] **Direct YouTube Upload & Playlist Management**: Resumable 5MB chunked uploads, paginated playlist sync, inline playlist creation, visibility selector, and Upload Success Card.
+- [x] **Built-In Demo / How To Use Modal**: Glowing `DEMO` pill and `HOW TO USE` CTA playing `/demo.mp4`.
+- [x] **Light/Dark Theme & Mobile-First UX**: Responsive studio layout, Media Bin drawer, and iOS/Android download support.
+- [x] **Deployment Ready**: Vercel proxy + Cloudflare Tunnel (`go-live`), Docker, and Railway support.
 
 ### Future Milestones
 - [ ] **Retry Failed Uploads**: Automatic queue re-processing.
@@ -310,7 +286,7 @@ sequenceDiagram
 
 ## 🤝 Contributing
 
-Contributions make the open-source community a fantastic place to learn, inspire, and create.
+Contributions are welcome:
 1. Fork the Project.
 2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`).
 3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`).

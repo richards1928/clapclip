@@ -32,9 +32,4 @@ apiRouter.get('/version', (req, res) => {
   });
 });
 
-// Temporary debug endpoint to confirm live redirect URI after deploying
-apiRouter.get('/debug-oauth', (req, res) => {
-  res.json({ redirectUri: getRedirectUri() });
-});
-
 export default apiRouter;

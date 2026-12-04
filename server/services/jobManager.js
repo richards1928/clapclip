@@ -39,7 +39,7 @@ export async function createClipJob({ videoId, start, end, title = 'clip' }) {
   // 2. Validate Timestamps
   const numStart = Number(start);
   const numEnd = Number(end);
-  if (isNaN(numStart) || isNaN(numEnd) || numStart < 0 || numEnd <= numStart) {
+  if (isNaN(numStart) || isNaN(numEnd) || !isFinite(numStart) || !isFinite(numEnd) || numStart < 0 || numEnd <= numStart) {
     throw new AppError(
       ErrorCodes.INVALID_TIMESTAMP,
       400,

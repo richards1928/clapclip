@@ -5,7 +5,7 @@ node_modules
 data
 temp
 cookies.txt
-bin/*.exe
+bin
 clipper.db
 *.db
 *.sqlite
@@ -14,6 +14,10 @@ backups
 logs
 dist
 dist-ssr
+scratch
+mockups
+tests
+*.webm
 .git
 .gitignore
 Dockerfile

@@ -68,7 +68,8 @@ router.get('/:uploadId/status', requireAuth, (req, res) => {
 });
 
 // POST /api/uploads & POST /api/upload-youtube - Create async upload job
-router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
+router.post(['/', '/upload-youtube'], requireAuth, async (req, res, next) => {
+  try {
   const { jobId, v, start, end, title, description, playlistId, channelId, privacyStatus } = req.body;
   const ownerId = req.ownerId;
 
@@ -256,6 +257,9 @@ router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
     stage: uploadJob.stage,
     progress: uploadJob.progress
   });
+  } catch (err) {
+    next(err);
+  }
 });
 
 export default router;

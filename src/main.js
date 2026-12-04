@@ -82,13 +82,39 @@ let currentVideoDetails = null;
 let editingClipId = null; // To support editing saved clips
 
 /**
+ * Escapes untrusted text before inserting into HTML templates (XSS protection)
+ */
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Validates that a URL uses https:// before placing in src/href attributes
+ */
+function safeHttpsUrl(url, fallback = '') {
+  if (!url || typeof url !== 'string') return fallback;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === 'https:') return parsed.href;
+  } catch (e) { /* invalid URL */ }
+  return fallback;
+}
+
+/**
  * Professional Studio Toast Notification System
  * Replaces intrusive window.alert with non-blocking studio alerts
- * @param {string} message - Notification text
+ * @param {string} message - Notification text (rendered via textContent, never raw HTML)
  * @param {'info' | 'success' | 'error'} type - Status indicator type
  * @param {number} durationMs - Auto-dismiss timeout (default: 4000ms)
+ * @param {string|null} details - Optional expandable technical details
+ * @param {Object|null} extras - Optional { links: [{ text, href, color }], actionButton: { text, onClick } }
  */
-function showToast(message, type = 'info', durationMs = 4000, details = null) {
+function showToast(message, type = 'info', durationMs = 4000, details = null, extras = null) {
   let container = document.getElementById('toast-container');
   if (!container) {
     container = document.createElement('div');
@@ -109,8 +135,42 @@ function showToast(message, type = 'info', durationMs = 4000, details = null) {
 
   const textMsg = document.createElement('div');
   textMsg.className = 'toast-msg';
-  textMsg.innerHTML = message;
+  textMsg.textContent = message;
   content.appendChild(textMsg);
+
+  if (extras && Array.isArray(extras.links) && extras.links.length > 0) {
+    const linksRow = document.createElement('div');
+    linksRow.style.marginTop = '4px';
+    extras.links.forEach((lnk, idx) => {
+      const safeHref = safeHttpsUrl(lnk.href);
+      if (!safeHref) return;
+      if (idx > 0) {
+        linksRow.appendChild(document.createTextNode(' \u2022 '));
+      }
+      const a = document.createElement('a');
+      a.href = safeHref;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.color = lnk.color || 'var(--color-orange)';
+      a.style.textDecoration = 'underline';
+      a.style.fontWeight = '600';
+      a.textContent = lnk.text;
+      linksRow.appendChild(a);
+    });
+    if (linksRow.childNodes.length > 0) {
+      content.appendChild(linksRow);
+    }
+  }
+
+  if (extras && extras.actionButton && typeof extras.actionButton.onClick === 'function') {
+    const actBtn = document.createElement('button');
+    actBtn.type = 'button';
+    actBtn.className = 'btn btn-xs btn-primary';
+    actBtn.style.marginTop = '6px';
+    actBtn.textContent = extras.actionButton.text || 'Action';
+    actBtn.addEventListener('click', extras.actionButton.onClick);
+    content.appendChild(actBtn);
+  }
 
   let timeoutId = null;
 
@@ -1467,10 +1527,13 @@ function renderLibrary(query = '') {
     });
 
     const duration = clip.endTime - clip.startTime;
-    const thumbnail = `https://img.youtube.com/vi/${clip.videoId}/mqdefault.jpg`;
+    const safeVideoId = /^[a-zA-Z0-9_-]{11}$/.test(clip.videoId || '') ? clip.videoId : '';
+    const thumbnail = safeVideoId ? `https://img.youtube.com/vi/${safeVideoId}/mqdefault.jpg` : '';
 
-    // Render tag badges
-    const tagsHtml = clip.tags.map(tag => `<span class="clip-tag">#${tag}</span>`).join('');
+    // Render escaped tag badges (XSS-safe)
+    const tagsHtml = (clip.tags || []).map(tag => `<span class="clip-tag">#${escapeHtml(tag)}</span>`).join('');
+    const safeTitle = escapeHtml(clip.title);
+    const safeVideoTitle = escapeHtml(clip.videoTitle);
 
     card.innerHTML = `
       <div class="clip-thumbnail-wrapper">
@@ -1484,9 +1547,9 @@ function renderLibrary(query = '') {
       </div>
       <div class="clip-card-details">
         <div class="clip-card-header">
-          <div class="clip-card-title" title="${clip.title}">${clip.title}</div>
+          <div class="clip-card-title" title="${safeTitle}">${safeTitle}</div>
         </div>
-        <div class="clip-card-meta" title="${clip.videoTitle}">${clip.videoTitle}</div>
+        <div class="clip-card-meta" title="${safeVideoTitle}">${safeVideoTitle}</div>
         <div class="clip-tags-row">${tagsHtml}</div>
         <div class="clip-card-actions">
           <button class="btn btn-icon-only btn-action download-clip-btn" title="Download MP4">
@@ -1832,11 +1895,14 @@ function renderChannelsDashboardGrid() {
     const statusLabel = channel.status === 'connected' ? 'Connected' : (channel.status === 'expired' ? 'Expired' : 'Needs Reauthorization');
     const badgeClass = channel.status === 'connected' ? 'connected' : (channel.status === 'expired' ? 'expired' : 'needs_reauth');
 
+    const safeAvatar = escapeHtml(safeHttpsUrl(channel.channelAvatar, 'https://via.placeholder.com/48'));
+    const safeChannelName = escapeHtml(channel.channelName);
+
     card.innerHTML = `
       <div class="channel-card-info">
-        <img class="channel-card-avatar" src="${channel.channelAvatar || 'https://via.placeholder.com/48'}" alt="${channel.channelName}">
+        <img class="channel-card-avatar" src="${safeAvatar}" alt="${safeChannelName}">
         <div class="channel-card-details">
-          <span class="channel-card-name" title="${channel.channelName}">${channel.channelName}</span>
+          <span class="channel-card-name" title="${safeChannelName}">${safeChannelName}</span>
           <span class="health-badge ${badgeClass}">${statusLabel}</span>
         </div>
       </div>
@@ -1944,29 +2010,30 @@ async function loadUploadLogs() {
       if (log.status === 'completed') {
         statusHtml = `<span class="status-badge completed">Completed</span>`;
       } else if (log.status === 'failed') {
-        statusHtml = `<span class="status-badge failed error-cell" data-error="${log.errorMessage || 'Unknown error'}">Failed</span>`;
+        statusHtml = `<span class="status-badge failed error-cell" data-error="${escapeHtml(log.errorMessage || 'Unknown error')}">Failed</span>`;
       } else if (log.status === 'uploading') {
         statusHtml = `<span class="status-badge uploading">Uploading</span>`;
       } else {
         statusHtml = `<span class="status-badge pending">Pending</span>`;
       }
 
-      const playlistTitleText = log.playlistTitle || 'No Playlist';
+      const playlistTitleText = escapeHtml(log.playlistTitle || 'No Playlist');
+      const safeYtId = /^[a-zA-Z0-9_-]{11}$/.test(log.youtubeVideoId || '') ? log.youtubeVideoId : '';
       
-      const actionHtml = log.youtubeVideoId 
-        ? `<a href="https://www.youtube.com/watch?v=${log.youtubeVideoId}" target="_blank" class="btn btn-secondary btn-icon-only" title="Watch on YouTube" style="width:28px;height:28px;border-radius:6px;display:inline-flex;">
+      const actionHtml = safeYtId
+        ? `<a href="https://www.youtube.com/watch?v=${safeYtId}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-icon-only" title="Watch on YouTube" style="width:28px;height:28px;border-radius:6px;display:inline-flex;">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
            </a>`
         : '-';
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${dateStr}</td>
+        <td>${escapeHtml(dateStr)}</td>
         <td>
-          <div style="font-weight:600;">${log.title}</div>
-          <div style="font-size:0.75rem;color:var(--text-muted);">Video: ${log.videoId} (${duration}s)</div>
+          <div style="font-weight:600;">${escapeHtml(log.title)}</div>
+          <div style="font-size:0.75rem;color:var(--text-muted);">Video: ${escapeHtml(log.videoId)} (${escapeHtml(duration)}s)</div>
         </td>
-        <td>${log.channelName || 'Disconnected Channel'}</td>
+        <td>${escapeHtml(log.channelName || 'Disconnected Channel')}</td>
         <td>${playlistTitleText}</td>
         <td>${statusHtml}</td>
         <td>${actionHtml}</td>
@@ -2499,10 +2566,16 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
       const banner = document.getElementById('channel-reconnect-banner');
       if (banner) banner.classList.remove('hidden');
       showToast(
-        `Your YouTube connection expired.<br><button type="button" class="btn btn-xs btn-primary" style="margin-top:6px;" onclick="document.getElementById('auth-modal').classList.remove('hidden')">Reconnect Channel</button>`,
+        'Your YouTube connection expired.',
         'error',
         12000,
-        err.details
+        err.details,
+        {
+          actionButton: {
+            text: 'Reconnect Channel',
+            onClick: () => document.getElementById('auth-modal')?.classList.remove('hidden')
+          }
+        }
       );
     } else {
       showToast(friendlyError, 'error', 8000, err.details);
@@ -2611,11 +2684,14 @@ function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
           // Show dedicated foolproof upload success modal
           showUploadSuccessCard(job, clipData);
 
-          let successMsg = `Successfully uploaded to YouTube!<br><a href="${job.videoUrl}" target="_blank" style="color:var(--color-orange);text-decoration:underline;font-weight:600;">View on YouTube</a>`;
-          if (job.playlistUrl) {
-            successMsg += ` &bull; <a href="${job.playlistUrl}" target="_blank" style="color:var(--color-blue);text-decoration:underline;font-weight:600;">Open playlist</a>`;
+          const toastLinks = [];
+          if (job.videoUrl) {
+            toastLinks.push({ text: 'View on YouTube', href: job.videoUrl, color: 'var(--color-orange)' });
           }
-          showToast(successMsg, 'success', 10000);
+          if (job.playlistUrl) {
+            toastLinks.push({ text: 'Open playlist', href: job.playlistUrl, color: 'var(--color-blue)' });
+          }
+          showToast('Successfully uploaded to YouTube!', 'success', 10000, null, { links: toastLinks });
           resolve();
 
         } else if (job.status === 'failed') {

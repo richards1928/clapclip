@@ -134,7 +134,9 @@ export function requireAuth(req, res, next) {
 
   if (authHeader && apiSecret) {
     const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-    if (token === apiSecret) {
+    const tokenBuf = Buffer.from(token, 'utf8');
+    const secretBuf = Buffer.from(apiSecret, 'utf8');
+    if (tokenBuf.length === secretBuf.length && crypto.timingSafeEqual(tokenBuf, secretBuf)) {
       if (req.headers?.['x-owner-id']) {
         req.ownerId = req.headers['x-owner-id'];
       } else {

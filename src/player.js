@@ -48,34 +48,51 @@ export function loadYouTubeAPI() {
  * Supports standard, share links, embed URLs, and Shorts
  */
 export function extractVideoId(url) {
-  if (!url) return null;
-  
+  if (!url || typeof url !== 'string') return null;
+
   // Clean URL trim
-  url = url.trim();
+  const trimmed = url.trim();
 
-  // Pattern checks
-  const patterns = [
-    // Standard and embed URLs
-    /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i,
-    // Shorts URLs
-    /youtube\.com\/shorts\/([^"&?\/\s]{11})/i,
-    // Live stream URLs
-    /youtube\.com\/live\/([^"&?\/\s]{11})/i
-  ];
+  // Fallback if user entered a bare 11-character YouTube video ID
+  if (trimmed.length === 11 && /^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    return trimmed;
+  }
 
-  for (const pattern of patterns) {
-    const match = url.match(pattern);
-    if (match && match[1]) {
-      return match[1];
+  // Strict hostname allowlist: only accept youtube.com / youtu.be URLs (blocks file://, internal IPs, other sites)
+  let parsed;
+  try {
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    parsed = new URL(candidate);
+  } catch (e) {
+    return null;
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const allowedHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'];
+  if (!allowedHosts.includes(host)) {
+    return null;
+  }
+
+  let videoId = null;
+  if (host === 'youtu.be' || host === 'www.youtu.be') {
+    videoId = parsed.pathname.split('/').filter(Boolean)[0] || null;
+  } else {
+    const vParam = parsed.searchParams.get('v');
+    if (vParam) {
+      videoId = vParam;
+    } else {
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      if (segments.length >= 2 && ['shorts', 'live', 'embed', 'v'].includes(segments[0].toLowerCase())) {
+        videoId = segments[1];
+      }
     }
   }
 
-  // Fallback if user just entered the 11 character ID directly
-  if (url.length === 11 && /^[a-zA-Z0-9_-]{11}$/.test(url)) {
-    return url;
-  }
-
-  return null;
+  return videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId) ? videoId : null;
 }
 
 export class ClipPlayer {

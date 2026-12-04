@@ -1,9 +1,21 @@
 import { logAuditEvent } from '../utils/logger.js';
 
-// In-memory sliding window rate limit cache
+// In-memory sliding window rate limit caches
 const rateLimitDb = new Map();
+const heavyLimitDb = new Map();
 const WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 const MAX_LIMIT = 100;
+const HEAVY_MAX_LIMIT = 20; // Stricter limit for expensive clip download & YouTube upload jobs
+
+function checkBucket(store, key, limit, now) {
+  let rec = store.get(key);
+  if (!rec || now > rec.resetTime) {
+    rec = { count: 0, resetTime: now + WINDOW_MS };
+    store.set(key, rec);
+  }
+  rec.count += 1;
+  return rec;
+}
 
 /**
  * In-memory sliding window rate limiter
@@ -22,18 +34,20 @@ export function rateLimiter(req, res, next) {
   const ip = req.ip || (req.headers && req.headers['x-forwarded-for']) || req.socket?.remoteAddress || 'unknown';
   const now = Date.now();
 
-  let clientRecord = rateLimitDb.get(ip);
-  if (!clientRecord) {
-    clientRecord = { count: 0, resetTime: now + WINDOW_MS };
-    rateLimitDb.set(ip, clientRecord);
+  const isHeavyRoute =
+    (req.method === 'POST' && (reqPath === '/clips' || reqPath === '/clips/' || reqPath === '/uploads' || reqPath === '/uploads/' || reqPath === '/upload-youtube')) ||
+    (req.method === 'GET' && (reqPath === '/download' || reqPath.startsWith('/download?')));
+
+  if (isHeavyRoute) {
+    const heavyRec = checkBucket(heavyLimitDb, ip, HEAVY_MAX_LIMIT, now);
+    if (heavyRec.count > HEAVY_MAX_LIMIT) {
+      logAuditEvent('rate_limit_exceeded', { ip, bucket: 'heavy', url: req.originalUrl || req.url, count: heavyRec.count });
+      res.status(429).json({ error: 'Too many download or upload requests. Please wait a few minutes and try again.' });
+      return;
+    }
   }
 
-  if (now > clientRecord.resetTime) {
-    clientRecord.count = 0;
-    clientRecord.resetTime = now + WINDOW_MS;
-  }
-
-  clientRecord.count += 1;
+  const clientRecord = checkBucket(rateLimitDb, ip, MAX_LIMIT, now);
   const remaining = Math.max(0, MAX_LIMIT - clientRecord.count);
   const resetSeconds = Math.ceil((clientRecord.resetTime - now) / 1000);
 

@@ -82,7 +82,7 @@ export function createApp() {
       }
       res.status(500).json({
         error: 'INTERNAL_SERVER_ERROR',
-        details: err.message
+        message: 'An unexpected server error occurred. Please try again.'
       });
     }
   });
