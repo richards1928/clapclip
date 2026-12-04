@@ -189,7 +189,7 @@ npm run build
    - If your quota is exhausted, ClapClip detects HTTP 403 `quotaExceeded` and provides a clear alert. Quotas reset daily at midnight Pacific Time (PST).
 
 3. **Clip Duration & Concurrency Limits**:
-   - Maximum clip length is capped at **10 minutes** (600 seconds) to ensure responsive rendering and prevent server overload.
+   - **No clip length limit**: Any valid IN/OUT range is supported for both downloads and YouTube uploads. (Note: YouTube requires channel verification at `youtube.com/verify` to upload videos longer than 15 minutes.)
    - The in-memory job manager processes up to **2 concurrent downloads/trims** simultaneously; any additional requests are cleanly queued (`status: queued`).
    - Completed clip files are retained for **30 minutes** before being swept automatically from `./temp/`.
 

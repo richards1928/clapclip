@@ -30,6 +30,13 @@ export default defineConfig(({ mode }) => {
           // Mount decoupled modular Express application
           const app = createApp();
           server.middlewares.use(app);
+
+          // Disable HTTP timeouts on Vite dev server so long clip downloads never abort
+          if (server.httpServer) {
+            server.httpServer.timeout = 0;
+            server.httpServer.requestTimeout = 0;
+            server.httpServer.headersTimeout = 0;
+          }
         }
       }
     ]

@@ -42,7 +42,7 @@ export function executeProcess({
   binary,
   args = [],
   options = {},
-  timeoutMs = 180000,
+  timeoutMs = 0,
   jobId = 'unknown',
   operation = 'process',
   req = null,
@@ -72,11 +72,16 @@ export function executeProcess({
 
     let stdoutData = '';
     let stderrData = '';
+    const MAX_LOG_CHARS = 512 * 1024; // Keep tail bounded for multi-hour jobs
+    const preserveFullStdout = operation === 'yt-dlp-precheck';
 
     if (child.stdout) {
       child.stdout.on('data', (chunk) => {
         const text = chunk.toString();
         stdoutData += text;
+        if (!preserveFullStdout && stdoutData.length > MAX_LOG_CHARS) {
+          stdoutData = stdoutData.slice(-MAX_LOG_CHARS);
+        }
         if (typeof onProgress === 'function') {
           try { onProgress(text); } catch (e) { /* ignore */ }
         }
@@ -90,6 +95,9 @@ export function executeProcess({
       child.stderr.on('data', (chunk) => {
         const text = chunk.toString();
         stderrData += text;
+        if (stderrData.length > MAX_LOG_CHARS) {
+          stderrData = stderrData.slice(-MAX_LOG_CHARS);
+        }
         if (typeof onProgress === 'function') {
           try { onProgress(text); } catch (e) { /* ignore */ }
         }

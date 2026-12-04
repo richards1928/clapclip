@@ -83,16 +83,18 @@ async function runPhase3Tests() {
       () => validateClipInput({ videoId: 'dQw4w9WgXcQ', start: 0, end: Infinity }),
       (err) => err.code === ErrorCodes.INVALID_TIMESTAMP
     );
-    assert.throws(
-      () => validateClipInput({ videoId: 'dQw4w9WgXcQ', start: 0, end: 50000 }), // Exceeds 3600s
-      (err) => err.code === ErrorCodes.INVALID_TIMESTAMP
-    );
+    // Unlimited clip length accepted (including 16-minute and multi-hour clips)
+    const long16Min = validateClipInput({ videoId: 'dQw4w9WgXcQ', start: 3185.3, end: 4129.6 });
+    assert.strictEqual(long16Min.start, 3185.3);
+    assert.strictEqual(long16Min.end, 4129.6);
+    const multiHour = validateClipInput({ videoId: 'dQw4w9WgXcQ', start: 0, end: 50000 });
+    assert.strictEqual(multiHour.end, 50000);
     // Boundary check against total video duration
     assert.throws(
       () => validateClipInput({ videoId: 'dQw4w9WgXcQ', start: 10, end: 75, videoDuration: 60 }),
       (err) => err.code === ErrorCodes.INVALID_TIMESTAMP
     );
-    console.log('✓ Invalid, negative, NaN, reversed timestamps and durations exceeding limit rejected with INVALID_TIMESTAMP.');
+    console.log('✓ Invalid, negative, NaN, reversed timestamps rejected; unlimited clip lengths (16m+ / multi-hour) accepted.');
   }
 
   // Test 2: Storage & Job Isolation
@@ -332,7 +334,14 @@ async function runPhase3Tests() {
 
     const reconnectErr = parseYouTubeApiError(401, 'invalid_grant: Token has been expired or revoked');
     assert.strictEqual(reconnectErr.code, 'CHANNEL_RECONNECT_REQUIRED');
-    console.log('✓ YouTube API error classification verified (quota, scopes, playlist, reconnect).');
+
+    const unverifiedLengthErr = parseYouTubeApiError(403, '{"error":{"message":"Video is longer than 15 minutes and account is not verified"}}');
+    assert.strictEqual(unverifiedLengthErr.code, 'YOUTUBE_UNVERIFIED_LENGTH_LIMIT');
+    assert.strictEqual(
+      unverifiedLengthErr.userMessage,
+      'Your YouTube channel must be verified to upload videos longer than 15 minutes — verify at youtube.com/verify.'
+    );
+    console.log('✓ YouTube API error classification verified (quota, scopes, playlist, reconnect, >15min unverified).');
   }
 
   // Test 7: Format Chain & Stream Inspection
@@ -390,12 +399,13 @@ async function runPhase3Tests() {
     assert.ok(retrieved.lastProgressAt > 0);
     console.log('✓ Job created with valid UUID, status queued, and retrieved from registry with lastProgressAt.');
 
-    // Max clip length rejection (> 600s)
-    await assert.rejects(
-      async () => createClipJob({ videoId: 'dQw4w9WgXcQ', start: 0, end: 605 }),
-      (err) => err.code === ErrorCodes.INVALID_TIMESTAMP && err.message.includes('10 minutes')
-    );
-    console.log('✓ Clip duration exceeding 10 minutes (600s) correctly rejected.');
+    // Long clip (> 10 minutes, e.g. ~16 minutes: IN 3185.3s, OUT 4129.6s) accepted without limit
+    const longJobRes = await createClipJob({ videoId: 'dQw4w9WgXcQ', start: 3185.3, end: 4129.6, title: '16-Minute Clip' });
+    assert.ok(isValidUUID(longJobRes.jobId));
+    assert.strictEqual(longJobRes.status, 'queued');
+    assert.ok(longJobRes.stage.includes('Processing long clip'), 'Long clip should indicate processing long clip state');
+    cancelJob(longJobRes.jobId);
+    console.log('✓ Long clip (~16 minutes, 3185.3s-4129.6s) accepted with processing long clip state.');
 
     // 4. Job Cancellation
     const cancelRes = cancelJob(jobRes.jobId);

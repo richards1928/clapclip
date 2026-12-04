@@ -38,17 +38,7 @@ export function validateClipInput({ videoId, start, end, videoDuration = null })
     );
   }
 
-  // 4. Maximum clip duration check (e.g. 1 hour maximum clip)
-  const maxClipSeconds = 3600;
-  if ((numEnd - numStart) > maxClipSeconds) {
-    throw new AppError(
-      ErrorCodes.INVALID_TIMESTAMP,
-      400,
-      `Requested clip duration exceeds the maximum limit of ${maxClipSeconds / 60} minutes.`
-    );
-  }
-
-  // 5. Total video duration boundary validation (if known)
+  // 4. Total video duration boundary validation (if known) — no maximum clip length limit
   if (videoDuration !== null && videoDuration > 0) {
     if (numStart >= videoDuration) {
       throw new AppError(
@@ -106,10 +96,10 @@ export async function clipYoutubeVideo(videoIdOrOptions, maybeStart, maybeEnd, m
     // 3. Disk Space Protection Check
     await checkDiskSpace(jobDir);
 
-    // 4. Pre-check with yt-dlp -J (15s timeout): reject end > duration before downloading
+    // 4. Pre-check with yt-dlp -J (60s timeout): reject end > duration before downloading (skip for active livestreams)
     console.log(`[JOB:${jobId}] [Pipeline STAGE 0] Running metadata pre-check...`);
-    const metadata = await fetchVideoMetadata({ videoId, jobId, req, timeoutMs: 15000 });
-    if (metadata.duration !== null && metadata.duration > 0) {
+    const metadata = await fetchVideoMetadata({ videoId, jobId, req, timeoutMs: 60000 });
+    if (!metadata.isCurrentlyLive && metadata.duration !== null && metadata.duration > 0) {
       if (clipEnd > metadata.duration) {
         throw new AppError(
           ErrorCodes.INVALID_TIMESTAMP,
@@ -119,13 +109,16 @@ export async function clipYoutubeVideo(videoIdOrOptions, maybeStart, maybeEnd, m
       }
     }
 
+    const isLiveStream = Boolean(metadata.isCurrentlyLive || metadata.liveStatus === 'post_live');
+
     // 5. Download section via yt-dlp
-    console.log(`[JOB:${jobId}] [Pipeline STAGE 1] Downloading section (${clipStart}s-${clipEnd}s) with yt-dlp...`);
+    console.log(`[JOB:${jobId}] [Pipeline STAGE 1] Downloading section (${clipStart}s-${clipEnd}s, isLive=${isLiveStream}) with yt-dlp...`);
     await downloadSourceVideo({
       videoId,
       sourcePath,
       start: clipStart,
       end: clipEnd,
+      isLive: isLiveStream,
       jobId,
       req
     });
@@ -139,8 +132,12 @@ export async function clipYoutubeVideo(videoIdOrOptions, maybeStart, maybeEnd, m
 
     if (inspection.size > 0 && inspection.hasAudio && inspection.hasVideo) {
       console.log(`[JOB:${jobId}] [Pipeline STAGE 2] Section output valid (size=${Math.round(inspection.size / 1024)}KB, video=true, audio=true). Skipping extra transcode.`);
-      fs.copyFileSync(sourcePath, outputPath);
-      safeUnlink(sourcePath);
+      try {
+        fs.renameSync(sourcePath, outputPath);
+      } catch (renameErr) {
+        fs.copyFileSync(sourcePath, outputPath);
+        safeUnlink(sourcePath);
+      }
     } else {
       console.warn(`[JOB:${jobId}] [Pipeline STAGE 2] Section output requires FFmpeg (size=${inspection.size}, audio=${inspection.hasAudio}). Falling back to FFmpeg transcode...`);
       const trimResult = await trimVideo({

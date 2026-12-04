@@ -9,6 +9,25 @@ import { AppError } from '../utils/errors.js';
 export function parseYouTubeApiError(status, errText) {
   const lower = (errText || '').toLowerCase();
 
+  if (
+    lower.includes('longer than 15 minutes') ||
+    lower.includes('15 minutes') ||
+    lower.includes('videotoolong') ||
+    lower.includes('videolength') ||
+    lower.includes('too long') ||
+    lower.includes('rejectionreason": "length"') ||
+    lower.includes('rejectionreason":"length"') ||
+    (lower.includes('length') && (lower.includes('verify') || lower.includes('verified') || lower.includes('rejected') || lower.includes('limit'))) ||
+    lower.includes('youtube.com/verify')
+  ) {
+    return new AppError(
+      'YOUTUBE_UNVERIFIED_LENGTH_LIMIT',
+      403,
+      'Your YouTube channel must be verified to upload videos longer than 15 minutes — verify at youtube.com/verify.',
+      errText
+    );
+  }
+
   if (lower.includes('quotaexceeded') || lower.includes('quota') || status === 429) {
     return new AppError(
       'YOUTUBE_QUOTA_EXCEEDED',
@@ -290,63 +309,83 @@ export async function uploadClipToYouTube(accessToken, outputPath, title, descri
     throw new Error('YouTube did not return a valid resumable upload location header.');
   }
 
-  console.log(`[YouTubeService] Resumable upload session created. Transferring chunks...`);
+  console.log(`[YouTubeService] Resumable upload session created. Streaming 5MB chunks from disk...`);
 
-  // Step 2: Upload in 5MB chunks (20 * 256KB)
-  const fileBuffer = fs.readFileSync(outputPath);
+  // Step 2: Stream from disk in 5MB chunks (20 * 256KB) so arbitrarily large videos use constant memory
   const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB chunk size (multiple of 256KB)
   let startByte = 0;
   let uploadResult = null;
+  const fileHandle = await fs.promises.open(outputPath, 'r');
 
-  while (startByte < fileSize) {
-    const endByte = Math.min(startByte + CHUNK_SIZE - 1, fileSize - 1);
-    const chunkBuffer = fileBuffer.subarray(startByte, endByte + 1);
-    const chunkSize = chunkBuffer.length;
+  try {
+    const readBuf = Buffer.allocUnsafe(Math.min(CHUNK_SIZE, Math.max(1, fileSize)));
 
-    console.log(`[YouTubeService] Uploading bytes ${startByte}-${endByte}/${fileSize} (${Math.round((endByte + 1) / fileSize * 100)}%)...`);
+    while (startByte < fileSize) {
+      const endByte = Math.min(startByte + CHUNK_SIZE - 1, fileSize - 1);
+      const expectedBytes = (endByte - startByte) + 1;
+      const { bytesRead } = await fileHandle.read(readBuf, 0, expectedBytes, startByte);
+      if (bytesRead <= 0) {
+        throw new Error(`Unexpected EOF while reading upload chunk at byte ${startByte}/${fileSize}.`);
+      }
+      const chunkBuffer = readBuf.subarray(0, bytesRead);
+      const actualEndByte = startByte + bytesRead - 1;
 
-    let chunkAttempt = 0;
-    let chunkSuccess = false;
+      console.log(`[YouTubeService] Uploading bytes ${startByte}-${actualEndByte}/${fileSize} (${Math.round((actualEndByte + 1) / fileSize * 100)}%)...`);
 
-    while (chunkAttempt < 3 && !chunkSuccess) {
-      chunkAttempt++;
-      try {
-        const chunkRes = await fetch(uploadLocationUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'video/mp4',
-            'Content-Length': String(chunkSize),
-            'Content-Range': `bytes ${startByte}-${endByte}/${fileSize}`
-          },
-          body: chunkBuffer
-        });
+      let chunkAttempt = 0;
+      let chunkSuccess = false;
 
-        if (chunkRes.status === 308) {
-          // Resume Incomplete - Chunk accepted successfully
-          chunkSuccess = true;
-          if (onProgress) {
-            onProgress(Math.round(((endByte + 1) / fileSize) * 100));
+      while (chunkAttempt < 3 && !chunkSuccess) {
+        chunkAttempt++;
+        try {
+          const chunkRes = await fetch(uploadLocationUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'video/mp4',
+              'Content-Length': String(bytesRead),
+              'Content-Range': `bytes ${startByte}-${actualEndByte}/${fileSize}`
+            },
+            body: chunkBuffer
+          });
+
+          if (chunkRes.status === 308) {
+            // Resume Incomplete - Chunk accepted successfully
+            chunkSuccess = true;
+            if (onProgress) {
+              onProgress(Math.round(((actualEndByte + 1) / fileSize) * 100));
+            }
+            startByte = actualEndByte + 1;
+          } else if (chunkRes.status === 200 || chunkRes.status === 201) {
+            // Upload complete!
+            chunkSuccess = true;
+            uploadResult = await chunkRes.json();
+            startByte = fileSize;
+            if (onProgress) onProgress(100);
+          } else {
+            const errText = await chunkRes.text();
+            console.error(`[YouTubeService] Chunk upload failed (HTTP ${chunkRes.status}):`, errText);
+            throw parseYouTubeApiError(chunkRes.status, errText);
           }
-          startByte = endByte + 1;
-        } else if (chunkRes.status === 200 || chunkRes.status === 201) {
-          // Upload complete!
-          chunkSuccess = true;
-          uploadResult = await chunkRes.json();
-          startByte = fileSize;
-          if (onProgress) onProgress(100);
-        } else {
-          const errText = await chunkRes.text();
-          console.error(`[YouTubeService] Chunk upload failed (HTTP ${chunkRes.status}):`, errText);
-          throw parseYouTubeApiError(chunkRes.status, errText);
+        } catch (chunkErr) {
+          if (chunkAttempt >= 3 || (chunkErr instanceof AppError && chunkErr.statusCode === 403)) {
+            throw chunkErr;
+          }
+          console.warn(`[YouTubeService] Network hiccup on chunk ${startByte}-${actualEndByte}, retrying in 2s...`);
+          await new Promise(r => setTimeout(r, 2000));
         }
-      } catch (chunkErr) {
-        if (chunkAttempt >= 3 || (chunkErr instanceof AppError && chunkErr.statusCode === 403)) {
-          throw chunkErr;
-        }
-        console.warn(`[YouTubeService] Network hiccup on chunk ${startByte}-${endByte}, retrying in 2s...`);
-        await new Promise(r => setTimeout(r, 2000));
       }
     }
+  } finally {
+    await fileHandle.close();
+  }
+
+  if (uploadResult?.status?.uploadStatus === 'rejected' && uploadResult?.status?.rejectionReason === 'length') {
+    throw new AppError(
+      'YOUTUBE_UNVERIFIED_LENGTH_LIMIT',
+      403,
+      'Your YouTube channel must be verified to upload videos longer than 15 minutes — verify at youtube.com/verify.',
+      JSON.stringify(uploadResult.status)
+    );
   }
 
   if (!uploadResult || !uploadResult.id) {

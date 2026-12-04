@@ -155,7 +155,7 @@ router.get('/:jobId/file-link', requireAuth, (req, res) => {
     });
   }
 
-  const expires = Date.now() + (10 * 60 * 1000); // 10 minutes expiry
+  const expires = Date.now() + (30 * 60 * 1000); // 30 minutes expiry for long downloads
   const sig = generateFileSignature(jobId, expires);
   const backendOrigin = getDirectBackendOrigin(req);
   const downloadUrl = `${backendOrigin}/api/clips/${jobId}/file?expires=${expires}&sig=${sig}`;
@@ -196,6 +196,10 @@ router.get('/:jobId/file', (req, res, next) => {
 });
 
 function handleFileStream(req, res, jobId) {
+  // Disable per-request/response timeouts for streaming large video files
+  if (typeof req.setTimeout === 'function') req.setTimeout(0);
+  if (typeof res.setTimeout === 'function') res.setTimeout(0);
+
   const job = getJob(jobId);
   if (!job) {
     return res.status(404).json({
@@ -222,6 +226,7 @@ function handleFileStream(req, res, jobId) {
   res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, Content-Length, Content-Range, Accept-Ranges');
 
   const range = req.headers.range;
+  let stream;
 
   if (range) {
     const parts = range.replace(/bytes=/, '').split('-');
@@ -239,14 +244,29 @@ function handleFileStream(req, res, jobId) {
     res.setHeader('Content-Range', `bytes ${startByte}-${endByte}/${fileSize}`);
     res.setHeader('Content-Length', chunkSize);
 
-    const stream = fs.createReadStream(filePath, { start: startByte, end: endByte });
-    stream.pipe(res);
+    stream = fs.createReadStream(filePath, { start: startByte, end: endByte });
   } else {
     res.status(200);
     res.setHeader('Content-Length', fileSize);
-    const stream = fs.createReadStream(filePath);
-    stream.pipe(res);
+    stream = fs.createReadStream(filePath);
   }
+
+  stream.on('error', (streamErr) => {
+    console.error(`[ClipsRoute] Stream error for job ${jobId}:`, streamErr);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'STREAM_ERROR', message: 'Failed to stream clip file.' });
+    } else {
+      res.destroy();
+    }
+  });
+
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      stream.destroy();
+    }
+  });
+
+  stream.pipe(res);
 }
 
 export default router;

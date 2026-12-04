@@ -137,6 +137,11 @@ export async function startServer() {
     console.log(`==================================================\n`);
   });
 
+  // Disable HTTP request/socket/headers timeouts so arbitrarily long clip downloads & streams never abort mid-flight
+  server.timeout = 0;
+  server.requestTimeout = 0;
+  server.headersTimeout = 0;
+
   // 7. Graceful shutdown handler
   const shutdown = async (signal) => {
     console.log(`\n[ClapClip Server] Received ${signal}. Initiating graceful shutdown...`);

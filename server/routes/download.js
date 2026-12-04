@@ -8,6 +8,10 @@ const router = Router();
 
 // GET /api/download - Stream local trimmed MP4 file download
 router.get('/', requireAuth, async (req, res, next) => {
+  // Disable per-request/response timeouts so arbitrarily long clips never abort mid-download
+  if (typeof req.setTimeout === 'function') req.setTimeout(0);
+  if (typeof res.setTimeout === 'function') res.setTimeout(0);
+
   const videoId = req.query.v;
   const start = req.query.start || '0';
   const end = req.query.end || '0';
@@ -19,10 +23,12 @@ router.get('/', requireAuth, async (req, res, next) => {
     console.log(`[DownloadRoute] Initiating download request: v=${videoId}, start=${start}s, end=${end}s`);
 
     const { outputPath, cleanup } = await clipYoutubeVideo(videoId, start, end, title, req);
+    const stat = fs.statSync(outputPath);
 
     res.status(200);
     res.setHeader('Content-Disposition', `attachment; filename="${safeTitle}.mp4"`);
     res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Content-Length', stat.size);
 
     const fileStream = fs.createReadStream(outputPath);
 
@@ -39,7 +45,12 @@ router.get('/', requireAuth, async (req, res, next) => {
     });
 
     res.on('finish', doCleanup);
-    res.on('close', doCleanup);
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        fileStream.destroy();
+      }
+      doCleanup();
+    });
 
     fileStream.pipe(res);
 

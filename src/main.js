@@ -1938,6 +1938,24 @@ export function formatUserErrorMessage(err) {
   const raw = (typeof err === 'string' ? err : (err.message || err.error || '')).toString();
   const lower = raw.toLowerCase();
 
+  if (
+    lower.includes('youtube.com/verify') ||
+    lower.includes('15 minutes') ||
+    lower.includes('youtube_unverified_length_limit') ||
+    lower.includes('videotoolong')
+  ) {
+    return 'Your YouTube channel must be verified to upload videos longer than 15 minutes — verify at youtube.com/verify.';
+  }
+  if (
+    lower.includes('function_invocation_timeout') ||
+    lower.includes('504') ||
+    lower.includes('gateway timeout') ||
+    lower.includes('ytdlp_timeout') ||
+    lower.includes('ffmpeg_timeout') ||
+    lower.includes('timed out')
+  ) {
+    return 'The request timed out while processing a long clip. If you are using Vercel serverless functions, Vercel enforces execution time and response size limits — use the Docker/Railway or local tunnel backend for very long clips.';
+  }
   if (lower.includes('channel_reconnect_required') || lower.includes('invalid_grant') || lower.includes('reconnect')) {
     return 'Your YouTube channel connection expired or was revoked. Please tap Reconnect below.';
   }
@@ -2453,7 +2471,7 @@ async function uploadToYouTubeChannel(clipData, channelId, playlistId) {
 function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
   return new Promise((resolve, reject) => {
     let consecutiveFailures = 0;
-    const MAX_CONSECUTIVE_FAILURES = 5;
+    const MAX_CONSECUTIVE_FAILURES = 10;
 
     const progressPanel = document.getElementById('clip-progress-panel');
     const stageText = document.getElementById('clip-progress-stage-text');
@@ -2468,7 +2486,7 @@ function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
     uploadPollTick = async () => {
       try {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
+        const timeout = setTimeout(() => controller.abort(), 30000);
         let statusRes;
 
         try {
@@ -2603,12 +2621,8 @@ function pollUploadStatus(uploadId, clipData, channelId, playlistId) {
 function pollClipStatus(jobId, start, end, title, button = null) {
   return new Promise((resolve, reject) => {
     let consecutiveFailures = 0;
-    let lastProgressTime = Date.now();
-    let lastKnownStatus = '';
-    let lastKnownProgress = -1;
-    let lastServerProgressAt = 0;
-    const INACTIVITY_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes without status/progress change
-    const MAX_CONSECUTIVE_FAILURES = 5;
+    const MAX_CONSECUTIVE_FAILURES = 10;
+    const isLongClip = (Number(end) - Number(start)) >= 300;
 
     const progressPanel = document.getElementById('clip-progress-panel');
     const stageText = document.getElementById('clip-progress-stage-text');
@@ -2623,7 +2637,7 @@ function pollClipStatus(jobId, start, end, title, button = null) {
     clipPollTick = async () => {
       try {
         const controller = new AbortController();
-        const fetchTimeout = setTimeout(() => controller.abort(), 10000);
+        const fetchTimeout = setTimeout(() => controller.abort(), 30000);
         let statusRes;
 
         try {
@@ -2638,7 +2652,7 @@ function pollClipStatus(jobId, start, end, title, button = null) {
             releaseWakeLock();
             setButtonsActiveJobState(false);
             localStorage.removeItem('clapclip_active_clip_job');
-            return reject(new Error('Connection lost: 5 consecutive status requests failed or timed out.'));
+            return reject(new Error('Connection lost while checking clip status. Please verify the server is running and try again.'));
           }
           return;
         } finally {
@@ -2646,6 +2660,19 @@ function pollClipStatus(jobId, start, end, title, button = null) {
         }
 
         if (!statusRes.ok) {
+          if (statusRes.status === 504 || statusRes.status === 408) {
+            consecutiveFailures++;
+            if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+              clearInterval(clipPollInterval);
+              clipPollInterval = null;
+              clipPollTick = null;
+              releaseWakeLock();
+              setButtonsActiveJobState(false);
+              localStorage.removeItem('clapclip_active_clip_job');
+              return reject(new Error('Gateway timeout (HTTP 504) while processing a long clip. Vercel serverless functions have strict execution time limits — use Docker/Railway or a local tunnel for long clips.'));
+            }
+            return;
+          }
           consecutiveFailures++;
           console.warn(`[ClipPoll] Status HTTP ${statusRes.status}. Consecutive failures: ${consecutiveFailures}/${MAX_CONSECUTIVE_FAILURES}`);
           if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
@@ -2656,7 +2683,7 @@ function pollClipStatus(jobId, start, end, title, button = null) {
             setButtonsActiveJobState(false);
             localStorage.removeItem('clapclip_active_clip_job');
             const errData = await statusRes.json().catch(() => ({}));
-            const err = new Error(errData.message || 'Job status check failed: 5 consecutive requests failed.');
+            const err = new Error(errData.message || `Job status check failed (HTTP ${statusRes.status}).`);
             err.details = errData.details;
             return reject(err);
           }
@@ -2667,36 +2694,16 @@ function pollClipStatus(jobId, start, end, title, button = null) {
         consecutiveFailures = 0;
 
         const job = await statusRes.json();
-        const serverProgressAt = Number(job.lastProgressAt) || 0;
 
-        // Check if status, progress, or server lastProgressAt updated
-        const hasProgressed =
-          job.status !== lastKnownStatus ||
-          job.progress !== lastKnownProgress ||
-          (serverProgressAt > 0 && serverProgressAt > lastServerProgressAt);
-
-        if (hasProgressed) {
-          lastProgressTime = Date.now();
-          lastKnownStatus = job.status;
-          lastKnownProgress = job.progress;
-          if (serverProgressAt > lastServerProgressAt) {
-            lastServerProgressAt = serverProgressAt;
-          }
-        } else {
-          // Check for inactivity timeout (3 minutes without progress or status change)
-          if (Date.now() - lastProgressTime > INACTIVITY_TIMEOUT_MS) {
-            clearInterval(clipPollInterval);
-            clipPollInterval = null;
-            clipPollTick = null;
-            releaseWakeLock();
-            setButtonsActiveJobState(false);
-            localStorage.removeItem('clapclip_active_clip_job');
-            return reject(new Error('Job processing timed out: no status or progress updates for 3 minutes.'));
+        // Update stage text, percentage number, and progress bar (no fixed time abort for long clips)
+        if (stageText) {
+          const baseStage = job.stage || (isLongClip ? 'Processing long clip…' : 'Processing clip...');
+          if (isLongClip && job.status !== 'ready' && !baseStage.toLowerCase().includes('processing long clip')) {
+            stageText.textContent = `Processing long clip… ${baseStage}`;
+          } else {
+            stageText.textContent = baseStage;
           }
         }
-
-        // Update stage text, percentage number, and progress bar
-        if (stageText) stageText.textContent = job.stage || 'Processing clip...';
         if (percentEl) percentEl.textContent = `${Math.round(job.progress || 0)}%`;
         if (barFill) barFill.style.width = `${Math.max(5, Math.min(100, job.progress || 10))}%`;
 
@@ -2847,13 +2854,16 @@ async function downloadClip(videoId, start, end, title, button) {
     return;
   }
 
+  const clipDurationSec = Math.max(0, Number(end) - Number(start));
+  const isLongClip = clipDurationSec >= 300;
+
   const originalContent = button.innerHTML;
   button.classList.add('loading');
   setButtonsActiveJobState(true);
 
   const textSpan = button.querySelector('span');
   if (textSpan) {
-    textSpan.textContent = 'Processing...';
+    textSpan.textContent = isLongClip ? 'Processing long clip…' : 'Processing...';
   }
 
   const progressPanel = document.getElementById('clip-progress-panel');
@@ -2871,7 +2881,7 @@ async function downloadClip(videoId, start, end, title, button) {
 
   if (progressPanel) {
     progressPanel.classList.remove('hidden');
-    if (stageText) stageText.textContent = 'Initializing clipping job...';
+    if (stageText) stageText.textContent = isLongClip ? 'Processing long clip… This may take a few minutes.' : 'Initializing clipping job...';
     if (percentEl) percentEl.textContent = '2%';
     if (barFill) barFill.style.width = '2%';
     if (cancelBtn) cancelBtn.classList.remove('hidden');
@@ -2917,6 +2927,11 @@ async function downloadClip(videoId, start, end, title, button) {
         activeClipJobId = jobId;
         localStorage.setItem('clapclip_active_clip_job', JSON.stringify({ jobId, videoId, start, end, title }));
       } else {
+        if (createRes.status === 504 || createRes.status === 408) {
+          const timeoutErr = new Error('The request timed out on the server or proxy (HTTP ' + createRes.status + '). Vercel serverless functions enforce execution time and response size limits — use Docker/Railway or a local tunnel for very long clips.');
+          timeoutErr.isTimeout = true;
+          throw timeoutErr;
+        }
         const errData = await createRes.json().catch(() => ({}));
         if (createRes.status === 400) {
           const err = new Error(errData.message || errData.error || 'Invalid clip parameters.');
@@ -2925,18 +2940,21 @@ async function downloadClip(videoId, start, end, title, button) {
         }
       }
     } catch (createErr) {
-      if (createErr.details || (createErr.message && createErr.message.includes('exceeds'))) {
+      if (createErr.isTimeout || createErr.details || (createErr.message && createErr.message.includes('exceeds'))) {
         throw createErr;
       }
       console.warn('POST /api/clips failed, attempting fallback to /api/download...', createErr);
     }
 
-    // Fallback to legacy GET /api/download if /api/clips not available
+    // Fallback to legacy GET /api/download if /api/clips not available (no fixed fetch timeout)
     if (!jobId) {
-      if (stageText) stageText.textContent = 'Downloading directly...';
+      if (stageText) stageText.textContent = isLongClip ? 'Processing long clip… Please keep this tab open.' : 'Downloading directly...';
       const fallbackUrl = apiUrl(`/api/download?v=${videoId}&start=${start.toFixed(1)}&end=${end.toFixed(1)}&title=${encodeURIComponent(title)}`);
       const fallbackRes = await fetch(fallbackUrl, { credentials: 'include' });
       if (!fallbackRes.ok) {
+        if (fallbackRes.status === 504 || fallbackRes.status === 408) {
+          throw new Error('The download timed out on the server or proxy (HTTP ' + fallbackRes.status + '). Vercel serverless functions enforce execution time and response size limits — use Docker/Railway or a local tunnel for very long clips.');
+        }
         const errorData = await fallbackRes.json().catch(() => ({}));
         const dlErr = new Error(errorData.message || errorData.error || 'Server failed to download clip.');
         dlErr.details = errorData.details || null;

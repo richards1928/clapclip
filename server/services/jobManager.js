@@ -9,7 +9,6 @@ import { fetchVideoMetadata, downloadSourceVideo } from './ytdlp.js';
 import { inspectMediaStreams, trimVideo, validateOutputVideo } from './ffmpeg.js';
 
 export const MAX_CONCURRENT_JOBS = 2;
-export const MAX_CLIP_SECONDS = 600; // 10 minutes maximum clip length
 export const JOB_TTL_MS = 30 * 60 * 1000; // 30 minutes retention
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -48,15 +47,10 @@ export async function createClipJob({ videoId, start, end, title = 'clip' }) {
     );
   }
 
-  // 3. Max clip length validation (10 minutes)
+  // 3. No clip length limit — any valid start/end range is allowed
   const clipDuration = numEnd - numStart;
-  if (clipDuration > MAX_CLIP_SECONDS) {
-    throw new AppError(
-      ErrorCodes.INVALID_TIMESTAMP,
-      400,
-      `Requested clip length (${Math.round(clipDuration)}s) exceeds the maximum limit of ${MAX_CLIP_SECONDS / 60} minutes.`
-    );
-  }
+  const isLongClip = clipDuration >= 300;
+  const initialStage = isLongClip ? 'Processing long clip… Checking video...' : 'Checking video...';
 
   // 4. Generate UUID jobId
   const jobId = crypto.randomUUID();
@@ -69,7 +63,7 @@ export async function createClipJob({ videoId, start, end, title = 'clip' }) {
     end: numEnd,
     title: (title || 'clip').trim(),
     status: 'queued',
-    stage: 'Checking video...',
+    stage: initialStage,
     progress: 2,
     speed: null,
     eta: null,
@@ -96,7 +90,7 @@ export async function createClipJob({ videoId, start, end, title = 'clip' }) {
   return {
     jobId,
     status: 'queued',
-    stage: 'Checking video...',
+    stage: initialStage,
     progress: 2,
     lastProgressAt: now
   };
@@ -155,6 +149,10 @@ export function sweepExpiredJobs(now = Date.now()) {
   let cleanedCount = 0;
 
   for (const [jobId, job] of jobs.entries()) {
+    // Never evict jobs that are currently queued or actively processing
+    if (job.status === 'queued' || job.status === 'fetching' || job.status === 'cutting') {
+      continue;
+    }
     if (now - job.lastAccessedAt > JOB_TTL_MS) {
       console.log(`[JobManager] Evicting expired job ${jobId} (age: ${Math.round((now - job.createdAt) / 1000)}s)`);
       if (job.cleanup) {
@@ -356,31 +354,37 @@ async function runJob(job) {
   console.log(`[JOB:${jobId}] [Queue START] Active: ${activeCount}/${MAX_CONCURRENT_JOBS}. videoId=${videoId}, range=${start}s-${end}s`);
 
   const touchProgress = () => {
-    job.lastProgressAt = Date.now();
+    const ts = Date.now();
+    job.lastProgressAt = ts;
+    job.lastAccessedAt = ts;
   };
+
+  const clipDuration = Math.max(1, end - start);
+  const isLongClip = clipDuration >= 300;
+  const stagePrefix = isLongClip ? 'Processing long clip… ' : '';
 
   try {
     // Stage 1: Disk Space Check
     await checkDiskSpace(jobDir);
     job.status = 'fetching';
-    job.stage = 'Checking video...';
+    job.stage = `${stagePrefix}Checking video...`;
     job.progress = Math.max(job.progress, 3);
     touchProgress();
 
     if (job.cancelled) return;
 
-    // Stage 2: Metadata Pre-Check (15s timeout)
+    // Stage 2: Metadata Pre-Check (60s timeout for long videos/livestreams)
     const meta = await fetchVideoMetadata({
       videoId,
       jobId,
       req: abortEmitter,
-      timeoutMs: 15000
+      timeoutMs: 60000
     });
 
     job.progress = Math.max(job.progress, 5);
     touchProgress();
 
-    if (meta.duration !== null && meta.duration > 0 && end > meta.duration) {
+    if (!meta.isCurrentlyLive && meta.duration !== null && meta.duration > 0 && end > meta.duration) {
       throw new AppError(
         ErrorCodes.INVALID_TIMESTAMP,
         400,
@@ -392,11 +396,9 @@ async function runJob(job) {
 
     // Stage 3: Section Download via yt-dlp (5% -> 90%)
     job.status = 'fetching';
-    job.stage = 'Downloading video segment...';
+    job.stage = `${stagePrefix}Downloading video segment...`;
     job.progress = Math.max(job.progress, 5);
     touchProgress();
-
-    const clipDuration = Math.max(1, end - start);
 
     const handleProgressChunk = (chunk) => {
       touchProgress();
@@ -411,23 +413,26 @@ async function runJob(job) {
           if (parsed.eta) job.eta = parsed.eta;
 
           if (parsed.speed && parsed.eta) {
-            job.stage = `Downloading… ${parsed.speed} · ~${parsed.eta} left`;
+            job.stage = `${stagePrefix}Downloading… ${parsed.speed} · ~${parsed.eta} left`;
           } else if (parsed.speed) {
-            job.stage = `Downloading… ${parsed.speed}`;
+            job.stage = `${stagePrefix}Downloading… ${parsed.speed}`;
           } else if (parsed.eta) {
-            job.stage = `Downloading… ~${parsed.eta} left`;
+            job.stage = `${stagePrefix}Downloading… ~${parsed.eta} left`;
           } else {
-            job.stage = `Downloading video segment (${Math.round(parsed.percent)}%)`;
+            job.stage = `${stagePrefix}Downloading video segment (${Math.round(parsed.percent)}%)`;
           }
         }
       }
     };
+
+    const isLiveStream = Boolean(meta.isCurrentlyLive || meta.liveStatus === 'post_live');
 
     await downloadSourceVideo({
       videoId,
       sourcePath,
       start,
       end,
+      isLive: isLiveStream,
       jobId,
       req: abortEmitter,
       onActivity: touchProgress,
@@ -438,7 +443,7 @@ async function runJob(job) {
 
     // Stage 4: Stream Inspection & Cutting (90% -> 98%)
     job.status = 'cutting';
-    job.stage = 'Finishing clip...';
+    job.stage = `${stagePrefix}Finishing clip...`;
     job.progress = Math.max(job.progress, 92);
     touchProgress();
 
@@ -447,8 +452,12 @@ async function runJob(job) {
 
     if (inspection.size > 0 && inspection.hasAudio && inspection.hasVideo) {
       console.log(`[JOB:${jobId}] [Pipeline] Section output valid (size=${Math.round(inspection.size / 1024)}KB). Skipping extra transcode.`);
-      fs.copyFileSync(sourcePath, outputPath);
-      safeUnlink(sourcePath);
+      try {
+        fs.renameSync(sourcePath, outputPath);
+      } catch (renameErr) {
+        fs.copyFileSync(sourcePath, outputPath);
+        safeUnlink(sourcePath);
+      }
       touchProgress();
     } else {
       console.warn(`[JOB:${jobId}] [Pipeline] Section lacks audio/video or 0 bytes. Transcoding via FFmpeg...`);

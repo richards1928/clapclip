@@ -11,7 +11,10 @@ import { getDataDir } from './storage.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const binDir = path.resolve(__dirname, '../../bin');
 
-const DEFAULT_YTDLP_TIMEOUT_MS = parseInt(process.env.YTDLP_TIMEOUT_MS, 10) || 180000; // 3 minutes default
+// No hardcoded timeout by default so arbitrarily long clips can complete (override via YTDLP_TIMEOUT_MS if needed)
+const DEFAULT_YTDLP_TIMEOUT_MS = process.env.YTDLP_TIMEOUT_MS !== undefined
+  ? (parseInt(process.env.YTDLP_TIMEOUT_MS, 10) || 0)
+  : 0;
 
 export const FORMAT_CHAIN = 'bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b';
 
@@ -132,10 +135,10 @@ export function getYtdlpCookiesPath() {
 }
 
 /**
- * Pre-checks video metadata via yt-dlp -J with a 15-second timeout.
- * Returns { videoId, title, duration, isLive, raw }.
+ * Pre-checks video metadata via yt-dlp -J with a 60-second timeout.
+ * Returns { videoId, title, duration, isLive, isCurrentlyLive, wasLive, liveStatus, raw }.
  */
-export async function fetchVideoMetadata({ videoId, jobId = 'precheck', req = null, timeoutMs = 15000 }) {
+export async function fetchVideoMetadata({ videoId, jobId = 'precheck', req = null, timeoutMs = 60000 }) {
   if (!videoId || !validateVideoId(videoId)) {
     throw new AppError(
       ErrorCodes.INVALID_VIDEO,
@@ -168,15 +171,21 @@ export async function fetchVideoMetadata({ videoId, jobId = 'precheck', req = nu
     const info = JSON.parse(result.stdout);
     const duration = typeof info.duration === 'number' ? info.duration : null;
     const title = info.title || 'YouTube Video';
-    const isLive = Boolean(info.is_live || info.was_live);
+    const isCurrentlyLive = Boolean(info.is_live);
+    const wasLive = Boolean(info.was_live);
+    const liveStatus = info.live_status || null;
+    const isLive = isCurrentlyLive || wasLive;
 
-    console.log(`[JOB:${jobId}] [YtdlpService] Pre-check succeeded: title="${title}", duration=${duration}s, isLive=${isLive}`);
+    console.log(`[JOB:${jobId}] [YtdlpService] Pre-check succeeded: title="${title}", duration=${duration}s, isLive=${isLive} (is_live=${isCurrentlyLive}, was_live=${wasLive}, live_status=${liveStatus})`);
 
     return {
       videoId,
       title,
       duration,
       isLive,
+      isCurrentlyLive,
+      wasLive,
+      liveStatus,
       raw: info
     };
   } catch (err) {
@@ -203,6 +212,7 @@ export async function downloadSourceVideo({
   sourcePath,
   start = null,
   end = null,
+  isLive = false,
   jobId = 'unknown',
   req = null,
   onActivity = null,
@@ -233,12 +243,21 @@ export async function downloadSourceVideo({
     '--no-playlist'
   ];
 
+  // For active/post-live livestreams (youtube.com/live/...), add --live-from-start so
+  // --download-sections can download past segments from the DVR buffer instead of the live edge.
+  if (isLive) {
+    baseArgs.push('--live-from-start');
+  }
+
   // 2. Add section download if start and end are provided
   if (start !== null && end !== null && !isNaN(Number(start)) && !isNaN(Number(end))) {
-    baseArgs.push(
-      '--download-sections', `*${start}-${end}`,
-      '--force-keyframes-at-cuts'
-    );
+    const clipDuration = Number(end) - Number(start);
+    baseArgs.push('--download-sections', `*${start}-${end}`);
+    // --force-keyframes-at-cuts forces a full CPU re-encode, which is very slow on long clips or livestreams.
+    // Use it for short non-live clips (<= 3 min) for frame accuracy; stream-copy long clips for speed.
+    if (!isLive && clipDuration <= 180) {
+      baseArgs.push('--force-keyframes-at-cuts');
+    }
   }
 
   baseArgs.push(

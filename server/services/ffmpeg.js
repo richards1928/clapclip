@@ -1,11 +1,14 @@
 import fs from 'fs';
-import { spawnSync } from 'child_process';
+import { spawn, spawnSync } from 'child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import { executeProcess } from '../utils/process.js';
 import { AppError, ErrorCodes } from '../utils/errors.js';
 import { safeUnlink } from './storage.js';
 
-const DEFAULT_FFMPEG_TIMEOUT_MS = parseInt(process.env.FFMPEG_TIMEOUT_MS, 10) || 120000; // 2 minutes default
+// No hardcoded timeout by default so arbitrarily long clips can finish (override via FFMPEG_TIMEOUT_MS if needed)
+const DEFAULT_FFMPEG_TIMEOUT_MS = process.env.FFMPEG_TIMEOUT_MS !== undefined
+  ? (parseInt(process.env.FFMPEG_TIMEOUT_MS, 10) || 0)
+  : 0;
 
 let cachedFfmpegPath = null;
 
@@ -71,9 +74,10 @@ export function inspectMediaStreams(filePath) {
   }
 
   const ffmpegPath = resolveFfmpegPath();
-  const probeProc = spawnSync(ffmpegPath, ['-i', filePath, '-f', 'null', '-'], {
+  // Use stream copy (-c copy) with -t 1 so probing a multi-hour file takes milliseconds instead of decoding every frame
+  const probeProc = spawnSync(ffmpegPath, ['-i', filePath, '-t', '1', '-c', 'copy', '-f', 'null', '-'], {
     encoding: 'utf8',
-    timeout: 15000
+    timeout: 60000
   });
 
   const outputLog = (probeProc.stderr || '') + (probeProc.stdout || '');
@@ -123,16 +127,40 @@ export async function validateOutputVideo(outputPath, expectedDuration = null, j
 
   const ffmpegPath = resolveFfmpegPath();
 
-  // Run FFmpeg null-muxer inspection to fully validate container and streams
-  const probeProc = spawnSync(ffmpegPath, ['-i', outputPath, '-f', 'null', '-'], {
-    encoding: 'utf8',
-    timeout: 15000
+  // Run non-blocking FFmpeg container/stream probe (-c copy -t 2) so huge MP4 files validate in milliseconds without blocking the event loop
+  const probeResult = await new Promise((resolve) => {
+    const child = spawn(ffmpegPath, ['-i', outputPath, '-t', '2', '-c', 'copy', '-f', 'null', '-'], { shell: false });
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        try { child.kill('SIGKILL'); } catch (e) { /* ignore */ }
+        resolve({ status: 1, stdout, stderr: stderr + '\nProbe timed out' });
+      }
+    }, 60000);
+
+    if (child.stdout) child.stdout.on('data', (d) => { stdout += d.toString(); });
+    if (child.stderr) child.stderr.on('data', (d) => { stderr += d.toString(); });
+    child.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status: 1, stdout, stderr: err.message });
+    });
+    child.on('close', (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ status: code, stdout, stderr });
+    });
   });
 
-  const outputLog = (probeProc.stderr || '') + (probeProc.stdout || '');
+  const outputLog = (probeResult.stderr || '') + (probeResult.stdout || '');
 
   // 1. Check for fatal container decode errors
-  if (probeProc.status !== 0 && !outputLog.includes('Duration:')) {
+  if (probeResult.status !== 0 && !outputLog.includes('Duration:')) {
     safeUnlink(outputPath);
     throw new AppError(
       ErrorCodes.OUTPUT_INVALID,

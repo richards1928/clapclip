@@ -155,7 +155,8 @@ router.post(['/', '/upload-youtube'], requireAuth, async (req, res) => {
         readyJob.lastAccessedAt = Date.now(); // Extend TTL
       } else {
         console.log(`[UploadJob:${uploadId}] No ready clip file found for jobId ${jobId || 'none'}. Clipping locally...`);
-        clipResult = await clipYoutubeVideo(effectiveVideoId, effectiveStart, effectiveEnd, effectiveTitle, req);
+        // Pass null instead of req because this runs asynchronously after HTTP 202 has closed
+        clipResult = await clipYoutubeVideo(effectiveVideoId, effectiveStart, effectiveEnd, effectiveTitle, null);
         outputPath = clipResult.outputPath;
       }
 
