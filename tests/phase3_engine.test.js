@@ -504,7 +504,7 @@ async function runPhase3Tests() {
 
     // 5. CORS Headers Verification for Cross-Origin File Access
     const prevAllowedOrigins = process.env.ALLOWED_ORIGINS;
-    process.env.ALLOWED_ORIGINS = 'https://clapclip.vercel.app';
+    process.env.ALLOWED_ORIGINS = 'https://clapclip-lordwillprovide.vercel.app';
     const corsApp = createApp();
 
     // Simulate an OPTIONS preflight request from the Vercel frontend
@@ -521,12 +521,12 @@ async function runPhase3Tests() {
       method: 'OPTIONS',
       url: '/api/clips/test-job/file',
       headers: {
-        origin: 'https://clapclip.vercel.app',
+        origin: 'https://clapclip-lordwillprovide.vercel.app',
         'access-control-request-method': 'GET'
       }
     }, mockRes);
 
-    assert.strictEqual(corsHeaders['access-control-allow-origin'], 'https://clapclip.vercel.app');
+    assert.strictEqual(corsHeaders['access-control-allow-origin'], 'https://clapclip-lordwillprovide.vercel.app');
     assert.ok(corsHeaders['access-control-expose-headers'].includes('Content-Disposition'));
     assert.ok(corsHeaders['access-control-expose-headers'].includes('Content-Length'));
     process.env.ALLOWED_ORIGINS = prevAllowedOrigins;

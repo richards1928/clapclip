@@ -155,7 +155,7 @@ function terminateProcess(proc) {
 async function runGoLive() {
   const envFromFile = readEnvFile(path.resolve(rootDir, '.env'));
   const port = process.env.PORT || envFromFile.PORT || 5173;
-  const frontendUrl = process.env.FRONTEND_URL || envFromFile.FRONTEND_URL || 'https://<your-vercel-domain>.vercel.app';
+  const frontendUrl = process.env.FRONTEND_URL || envFromFile.FRONTEND_URL || 'https://clapclip-lordwillprovide.vercel.app';
 
   console.log('\n======================================================================');
   console.log('🚀 ClapClip Studio — Initializing Free Go-Live Quick Tunnel');

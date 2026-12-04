@@ -55,7 +55,7 @@ Copy the 64-character hex string and paste into `ENCRYPTION_KEY=...` in your `.e
 2. Create **OAuth 2.0 Client IDs** with Application type **Web application**.
 3. Configure **Authorized redirect URIs**:
    - Local development: `http://localhost:5173/api/callback`
-   - Production: `https://your-domain.com/api/callback`
+   - Production: `https://clapclip-lordwillprovide.vercel.app/api/callback`
 4. Enable the **YouTube Data API v3** under Enabled APIs & Services.
 5. In OAuth Consent Screen, verify the required scopes are configured:
    - `https://www.googleapis.com/auth/youtube.upload`

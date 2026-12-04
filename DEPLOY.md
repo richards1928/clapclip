@@ -13,7 +13,7 @@ Run your backend on your local Windows PC (zero hosting costs, utilizing your lo
 ```text
 Browser (Client / iPhone Safari)
    │
-   ├──────► [Vercel] https://clapclip.vercel.app (Static Assets, UI)
+   ├──────► [Vercel] https://clapclip-lordwillprovide.vercel.app (Static Assets, UI)
    │           │
    │           │──► /api/* (Proxied via vercel.json rewrite)
    │           ▼
@@ -45,7 +45,7 @@ winget install --id Cloudflare.cloudflared
    - **Build Command**: `npm run build`
    - **Output Directory**: `dist`
 4. Leave `VITE_API_BASE_URL` **empty or unset** (Vercel's rewrite in `vercel.json` proxies all `/api/*` calls).
-5. Click **Deploy** and copy your live Vercel URL (e.g. `https://clapclip.vercel.app`).
+5. Click **Deploy** and verify your live Vercel URL (`https://clapclip-lordwillprovide.vercel.app`).
 
 ---
 
@@ -53,10 +53,10 @@ winget install --id Cloudflare.cloudflared
 Configure YouTube OAuth credentials in the [Google Cloud Console](https://console.cloud.google.com/apis/credentials):
 1. Select your project and open your **OAuth 2.0 Client ID** (Web application).
 2. Under **Authorized JavaScript origins**, add:
-   - `https://<YOUR-VERCEL-DOMAIN>` (e.g. `https://clapclip.vercel.app`)
+   - `https://clapclip-lordwillprovide.vercel.app`
    - `http://localhost:5173` *(for local dev)*
 3. Under **Authorized redirect URIs**, add:
-   - `https://<YOUR-VERCEL-DOMAIN>/api/callback`
+   - `https://clapclip-lordwillprovide.vercel.app/api/callback`
    - `http://localhost:5173/api/callback` *(for local dev)*
 4. Ensure the **YouTube Data API v3** is enabled under APIs & Services.
 
@@ -75,9 +75,9 @@ ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 SIGNING_SECRET=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
 GOOGLE_CLIENT_ID=your_client_id.apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=your_client_secret
-APP_BASE_URL=https://<YOUR-VERCEL-DOMAIN>
-FRONTEND_URL=https://<YOUR-VERCEL-DOMAIN>
-ALLOWED_ORIGINS=https://<YOUR-VERCEL-DOMAIN>
+APP_BASE_URL=https://clapclip-lordwillprovide.vercel.app
+FRONTEND_URL=https://clapclip-lordwillprovide.vercel.app
+ALLOWED_ORIGINS=https://clapclip-lordwillprovide.vercel.app
 ```
 
 ---
@@ -99,7 +99,7 @@ npm run go-live
    🎉 CLAPCLIP STUDIO IS GOING LIVE!
    ======================================================================
    📡 Cloudflare Tunnel URL: https://rapid-words-example.trycloudflare.com
-   🌐 Vercel Frontend URL:   https://clapclip.vercel.app
+   🌐 Vercel Frontend URL:   https://clapclip-lordwillprovide.vercel.app
    ⚡ Deployment Status:     Live in about 1 minute after the Vercel deploy finishes.
    💻 Host PC Power Note:    Keep this PC awake while running (prevent Windows sleep).
    🛑 Stop Service:          Press Ctrl+C to stop both the tunnel and server cleanly.
@@ -141,9 +141,9 @@ ClapClip stores its SQLite database and temporary rendering jobs inside `DATA_DI
 | `SIGNING_SECRET` | *(32+ char hex key)* | Secret key for HMAC download links. |
 | `GOOGLE_CLIENT_ID` | `xxx.apps.googleusercontent.com` | Google Cloud OAuth Client ID. |
 | `GOOGLE_CLIENT_SECRET` | `GOCSPX-xxx` | Google Cloud OAuth Client Secret. |
-| `APP_BASE_URL` | `https://<YOUR-VERCEL-DOMAIN>` | Base URL of frontend used to derive `${APP_BASE_URL}/api/callback`. |
-| `FRONTEND_URL` | `https://<YOUR-VERCEL-DOMAIN>` | Your Vercel frontend URL. |
-| `ALLOWED_ORIGINS` | `https://<YOUR-VERCEL-DOMAIN>` | CORS allowed origin. |
+| `APP_BASE_URL` | `https://clapclip-lordwillprovide.vercel.app` | Base URL of frontend used to derive `${APP_BASE_URL}/api/callback`. |
+| `FRONTEND_URL` | `https://clapclip-lordwillprovide.vercel.app` | Your Vercel frontend URL. |
+| `ALLOWED_ORIGINS` | `https://clapclip-lordwillprovide.vercel.app` | CORS allowed origin. |
 
 ---
 
@@ -159,6 +159,6 @@ ClapClip stores its SQLite database and temporary rendering jobs inside `DATA_DI
 3. **Large Clip Download Fails / CORS on iOS**:
    The iOS "Save to Photos" flow downloads the clip file directly from the tunnel/backend (`fetch(signedUrl) → blob → navigator.share`). Verify `ALLOWED_ORIGINS` includes your exact Vercel frontend URL so cross-origin response headers (`Content-Disposition, Content-Length`) are accessible.
 4. **OAuth Error: `redirect_uri_mismatch`**:
-   Ensure `https://<YOUR-VERCEL-DOMAIN>/api/callback` is registered under **Authorized redirect URIs** in Google Cloud Console. Note: ClapClip also supports `/api/auth/callback` as an alias for backward compatibility.
+   Ensure `https://clapclip-lordwillprovide.vercel.app/api/callback` is registered under **Authorized redirect URIs** in Google Cloud Console. Note: ClapClip also supports `/api/auth/callback` as an alias for backward compatibility.
 5. **Very Long Clips & Vercel Limits**:
    ClapClip has **no clip duration limit** and streams finished MP4 files directly from the backend via signed URLs (`/api/clips/:jobId/file`), bypassing Vercel completely. Note that `vercel.json` uses `/api/:path*` rewrites to your standalone backend rather than Vercel Serverless Functions — if you ever convert routes into Vercel Serverless Functions, Vercel's function execution time (`maxDuration`, 60s Hobby / 300s Pro) and response payload size limits can still cut off very long clips. Both the **Docker/Railway** deployment and the **PC + Cloudflare Tunnel** deployment have no such limit.

@@ -11,7 +11,7 @@
 
 ---
 
-ClapClip is a modern, mobile-friendly YouTube video clipper and publishing studio. Paste any YouTube link (including Shorts and livestreams), trim exact IN/OUT boundaries with precision playback, download MP4 clips of any length, or upload directly to your connected YouTube channel and playlists.
+ClapClip is a modern, mobile-friendly YouTube video clipper and publishing studio that runs on **Windows, macOS, and Linux**. Paste any YouTube link (including Shorts and livestreams), trim exact IN/OUT boundaries with precision playback, download MP4 clips of any length, or upload directly to your connected YouTube channel and playlists.
 
 ---
 
@@ -109,7 +109,7 @@ copy .env.example .env
 | `ENCRYPTION_KEY` | 32+ char random secret for AES-256-GCM token encryption in SQLite. | **Required** |
 | `SIGNING_SECRET` | 32+ char random secret for HMAC-signed direct MP4 download URLs. | **Recommended** |
 | `API_SECRET` | Secret for signing visitor session cookies and Bearer API auth. | **Recommended** |
-| `APP_BASE_URL` | Canonical public URL (e.g. `https://your-app.vercel.app`) for OAuth `/api/callback`. | **Required** in production |
+| `APP_BASE_URL` | Canonical public URL (e.g. `https://clapclip-lordwillprovide.vercel.app`) for OAuth `/api/callback`. | **Required** in production |
 | `FRONTEND_URL` | Frontend origin URL for OAuth redirect. | **Required** in production |
 | `ALLOWED_ORIGINS` | Comma-separated CORS origins (must include your Vercel domain). | **Required** in production |
 | `DATA_DIR` | Persistent directory for SQLite DB & temp job folders (default `./data`). | Optional |
@@ -139,6 +139,101 @@ npm test
 # Build production frontend bundle (copies public/demo.mp4 -> dist/demo.mp4)
 npm run build
 ```
+
+---
+
+## 🍎 Running Locally on macOS
+
+This step-by-step guide works on both **Apple Silicon (M1/M2/M3/M4)** and **Intel** Macs. Open the **Terminal** app by pressing **`Cmd + Space`**, typing **`Terminal`**, and pressing **Enter**.
+
+### 1. Install Homebrew (Mac package manager)
+First check if Homebrew is already installed:
+```bash
+brew -v
+```
+If you see *"command not found: brew"*, install Homebrew by pasting this command and pressing **Enter** (enter your Mac login password when asked — nothing shows as you type):
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+> [!IMPORTANT]
+> **Apple Silicon Macs (M1/M2/M3/M4)**: At the end of installation, Homebrew prints two **"Next steps"** commands (`echo ... >> ~/.zprofile` and `eval "$(/opt/homebrew/bin/brew shellenv)"`). Copy and run both of those commands so `brew` works in Terminal.
+
+### 2. Install Node.js 20+, FFmpeg, and Git
+```bash
+brew install node ffmpeg git
+```
+Verify that Node and FFmpeg are ready:
+```bash
+node -v
+ffmpeg -version
+```
+
+### 3. Download the ClapClip Code
+```bash
+git clone https://github.com/richards1928/clapclip.git clapclip
+cd clapclip
+```
+
+### 4. Create & Fill In Your `.env` File
+Copy the template and open it in TextEdit:
+```bash
+cp .env.example .env
+open -e .env
+```
+Fill in the required local values and save (`Cmd + S`):
+* **`ENCRYPTION_KEY`** *(Required)*: Any random 32+ character key used to encrypt your saved YouTube tokens in SQLite. Generate one in Terminal with:
+  ```bash
+  node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+  ```
+* **`GOOGLE_CLIENT_ID`** *(Required for YouTube upload & playlists)*: Your Google Cloud OAuth 2.0 Web Client ID.
+* **`GOOGLE_CLIENT_SECRET`** *(Required for YouTube upload & playlists)*: Your Google Cloud OAuth 2.0 Web Client Secret.
+* **`SIGNING_SECRET`** *(Recommended)*: Random 32+ character key for signed MP4 download links (generate with the same command above).
+* **`API_SECRET`** *(Recommended)*: Random 32+ character key for signing browser session cookies.
+* *(For local use on your Mac, `APP_BASE_URL` automatically defaults to `http://localhost:5173` — you don't need to set it unless deploying online.)*
+
+### 5. Install Dependencies
+```bash
+npm install
+```
+*(ClapClip automatically downloads the macOS `yt-dlp_macos` binary into `bin/` and marks it executable on first run.)*
+
+### 6. Start ClapClip
+```bash
+npm run dev
+```
+This single command starts **both** the frontend and the `/api` backend together through Vite's server. Open the URL printed in Terminal (usually **`http://localhost:5173`**, or `http://localhost:5174` if 5173 is busy) in Safari or Chrome.
+
+* **Optional — Production mode (or Wi-Fi phone access)**: Run `npm run build` followed by `npm start`. It serves the built app and prints your Mac's local Wi-Fi URL so you can open ClapClip on an iPhone/iPad on the same network.
+* **Optional — Expose publicly with Cloudflare Tunnel**: If `cloudflared` is installed (`brew install cloudflared`), `npm run go-live` starts the production backend behind a Cloudflare Quick Tunnel and updates `vercel.json`.
+
+### 7. Stop ClapClip
+Click back in the Terminal window and press **`Ctrl + C`**.
+
+### 🛠️ macOS Troubleshooting & Updating
+* **"yt-dlp cannot be opened because the developer cannot be verified"**: Clear Apple's quarantine flag and make the binary executable:
+  ```bash
+  xattr -d com.apple.quarantine bin/yt-dlp* && chmod +x bin/yt-dlp*
+  ```
+* **"command not found: brew" on Apple Silicon**: Run the two **"Next steps"** commands that Homebrew printed at the end of Step 1, or run:
+  ```bash
+  echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile && eval "$(/opt/homebrew/bin/brew shellenv)"
+  ```
+* **"Port already in use"**: Either open the next port Vite prints (for example `http://localhost:5174`) or close the other Terminal window running ClapClip.
+* **"EACCES / permission denied" during `npm install`**: Do **not** use `sudo`. Fix Node permissions cleanly by reinstalling Node via Homebrew:
+  ```bash
+  brew reinstall node
+  ```
+* **`sqlite3` build errors during `npm install`**: Install Apple's Command Line Tools, then run `npm install` again:
+  ```bash
+  xcode-select --install
+  npm install
+  ```
+* **Updating ClapClip to the latest version later**: Inside the `clapclip` folder, run:
+  ```bash
+  git pull
+  npm install
+  npm run dev
+  ```
 
 ---
 

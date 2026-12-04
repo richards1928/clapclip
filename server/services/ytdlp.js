@@ -52,18 +52,28 @@ export async function resolveYtdlpBinary() {
     }
   }
 
-  // Ensure executable permissions on POSIX systems
+  // Ensure executable permissions on POSIX systems and clear macOS quarantine flag if present
   if (process.platform !== 'win32') {
     try {
       fs.chmodSync(binPath, 0o755);
     } catch (err) {
       console.warn(`[YtdlpService] Warning: chmod 0755 failed on ${binPath}: ${err.message}`);
     }
+    if (process.platform === 'darwin') {
+      try {
+        spawnSync('xattr', ['-d', 'com.apple.quarantine', binPath], { encoding: 'utf8', timeout: 3000 });
+      } catch (e) { /* ignore if xattr unavailable or attribute not set */ }
+    }
   }
 
-  // Verify binary can actually run
-  const testProc = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
+  // Verify binary can actually run (15s timeout to accommodate macOS PyInstaller first-launch unpack)
+  const testProc = spawnSync(binPath, ['--version'], { encoding: 'utf8', timeout: 15000 });
   if (testProc.error || testProc.status !== 0) {
+    // Fallback to system yt-dlp in PATH (e.g. Homebrew `brew install yt-dlp` on macOS)
+    const sysProc = spawnSync('yt-dlp', ['--version'], { encoding: 'utf8', timeout: 5000 });
+    if (!sysProc.error && sysProc.status === 0) {
+      return 'yt-dlp';
+    }
     const errorDetails = testProc.error ? testProc.error.message : (testProc.stderr || 'Non-zero exit');
     throw new AppError(
       ErrorCodes.YTDLP_NOT_FOUND,
